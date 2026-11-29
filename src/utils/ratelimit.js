@@ -52,7 +52,6 @@ const DEFAULT_RATE_LIMIT_PER_MINUTE = 120;
 const MEMORY_SWEEP_INTERVAL_MS = 60 * 1000;
 
 /** EdgeKV TTL: two windows, so the previous window is still readable briefly. */
-const EDGEKV_TTL_SECONDS = RATE_LIMIT_WINDOW_SECONDS * 2;
 
 /** Longest accepted client IP string (IPv6 with brackets is 45 characters). */
 const MAX_IP_LENGTH = 45;
@@ -141,6 +140,23 @@ function getEdgeKvStore(namespace) {
 }
 
 /**
+ * Builds an EdgeKV-safe counter key.
+ *
+ * ESA EdgeKV only accepts letters, digits, `-` and `_` in a key (max 512 bytes),
+ * so the raw `rl:<ip>:<window>` shape — which contains `:` and `.` — would be
+ * rejected on write and silently fall back to the in-process counter. Everything
+ * outside the allowlist is folded to `_`; an IPv4/IPv6 literal contains no `_`,
+ * so the mapping stays unambiguous.
+ * @param {string} ip Client IP.
+ * @param {number} windowStart Window start in milliseconds.
+ * @returns {string} Key accepted by EdgeKV.
+ */
+function buildCounterKey(ip, windowStart) {
+  const safeIp = String(ip).replace(/[^A-Za-z0-9_-]/g, '_');
+  return `rl_${safeIp}_${Math.floor(windowStart / 1000)}`;
+}
+
+/**
  * Reads a counter value out of whatever shape EdgeKV returned.
  * @param {unknown} raw Stored value.
  * @returns {number} Non-negative counter value (0 when unreadable).
@@ -181,10 +197,13 @@ function readCounterValue(raw) {
  */
 async function incrementWithEdgeKv(store, key) {
   try {
-    const stored = await store.get(key);
+    // ESA 的 EdgeKV 签名是 get(key[, { type }]) / put(key, value)，**没有 TTL 参数**。
+    // get 不传 type 时默认返回 ReadableStream，直接 Number() 会得到 NaN，
+    // 所以必须显式要 text。窗口号编进 key 里，旧窗口的键不会再被读写。
+    const stored = await store.get(key, { type: 'text' });
     const next = readCounterValue(stored) + 1;
 
-    await store.put(key, String(next), { expirationTtl: EDGEKV_TTL_SECONDS });
+    await store.put(key, String(next));
 
     return next;
   } catch (error) {
@@ -261,7 +280,7 @@ export async function applyRateLimit(request, config = CONFIG) {
     return { ip, limit, limited: false, remaining: limit, resetAt, store: 'none' };
   }
 
-  const key = `rl:${ip}:${Math.floor(windowStart / 1000)}`;
+  const key = buildCounterKey(ip, windowStart);
   const namespace = config && config.EDGEKV_NAMESPACE ? config.EDGEKV_NAMESPACE : 'xget-ratelimit';
   const edgeKvStore = getEdgeKvStore(namespace);
 

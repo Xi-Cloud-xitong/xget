@@ -147,7 +147,7 @@ describe('Worker regression coverage', () => {
     expect(await response.text()).toBe('{}');
   });
 
-  it('redirects unknown platforms and bare platform prefixes to the homepage', async () => {
+  it('serves the HTML landing page for unknown platforms and bare platform prefixes', async () => {
     const unknownPlatform = await worker.fetch(
       new Request('https://example.com/not-a-platform/resource'),
       {},
@@ -159,10 +159,11 @@ describe('Worker regression coverage', () => {
       executionContext
     );
 
-    expect(unknownPlatform.status).toBe(302);
-    expect(unknownPlatform.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
-    expect(barePlatform.status).toBe(302);
-    expect(barePlatform.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+    expect(unknownPlatform.status).toBe(200);
+    expect(unknownPlatform.headers.get('Location')).toBeNull();
+    expect(await unknownPlatform.text()).toContain('https://github.com/xixu-me/Xget');
+    expect(barePlatform.status).toBe(200);
+    expect(barePlatform.headers.get('Location')).toBeNull();
   });
 
   it('rejects Docker requests that do not use a /cr/ prefix', async () => {

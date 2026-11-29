@@ -10,8 +10,10 @@
 
 import { handleDockerAuth } from '../protocols/docker.js';
 import { finalizeResponse } from '../response/finalize-response.js';
+import { LANDING_PAGE_CONTENT_SECURITY_POLICY } from '../response/homepage.js';
+import { resolveGenericTarget } from '../routing/generic-target.js';
 import {
-  createHomepageRedirect,
+  createHomepageResponse,
   normalizeEffectivePath,
   resolveTarget
 } from '../routing/resolve-target.js';
@@ -19,6 +21,7 @@ import { getDefaultCache, tryReadCachedResponse } from '../upstream/cache.js';
 import { resolveCachePolicy } from '../upstream/cache-policy.js';
 import { fetchUpstreamResponse } from '../upstream/fetch-upstream.js';
 import { PerformanceMonitor, addPerformanceHeaders } from '../utils/performance.js';
+import { applyRateLimitHeaders, enforceRateLimit } from '../utils/ratelimit.js';
 import { addCorsHeaders, addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 import { getAllowedMethods, isProtocolRequest, validateRequest } from '../utils/validation.js';
 import { createRequestContext } from './request-context.js';
@@ -32,12 +35,20 @@ import { createRequestContext } from './request-context.js';
  */
 export async function handleRequest(request, env, ctx) {
   let response;
+  let rateLimitState = null;
+  let isLandingPage = false;
   const monitor = new PerformanceMonitor();
   const requestContext = createRequestContext(request, env);
   const { config, isCorsPreflight, isDocker, url } = requestContext;
 
   try {
-    if (isCorsPreflight) {
+    // IP 限流放在最前面，连 CORS 预检和落地页一起计数，避免被当成免费通道。
+    const rateLimit = await enforceRateLimit({ config, env, request });
+    rateLimitState = rateLimit.state;
+
+    if (rateLimit.response) {
+      response = rateLimit.response;
+    } else if (isCorsPreflight) {
       const requestedMethod = request.headers.get('Access-Control-Request-Method') || '';
       const allowedMethods = getAllowedMethods(
         new Request(request.url, { method: requestedMethod || 'GET' }),
@@ -69,9 +80,10 @@ export async function handleRequest(request, env, ctx) {
       addSecurityHeaders(headers);
       response = new Response('{}', { status: 200, headers });
     }
-    // Redirect root path or invalid platforms to GitHub repository
+    // Root path serves the HTML landing page (no redirect)
     else if (url.pathname === '/' || url.pathname === '') {
-      response = createHomepageRedirect();
+      isLandingPage = true;
+      response = createHomepageResponse({ config, request });
     } else {
       const validation = validateRequest(request, url, config, requestContext);
       if (!validation.valid) {
@@ -99,9 +111,17 @@ export async function handleRequest(request, env, ctx) {
           ) {
             response = await handleDockerAuth(request, url, config);
           } else {
-            const resolvedTarget = resolveTarget(url, effectivePath, config.PLATFORMS);
+            let resolvedTarget = resolveTarget(url, effectivePath, config.PLATFORMS);
 
-            if ('response' in resolvedTarget) {
+            if ('homepage' in resolvedTarget) {
+              // 已知平台前缀优先；都没匹配上时，最后尝试通用路由 /{scheme}/{host}/{path}。
+              resolvedTarget = resolveGenericTarget(request) || resolvedTarget;
+            }
+
+            if ('homepage' in resolvedTarget) {
+              isLandingPage = true;
+              response = createHomepageResponse({ config, request });
+            } else if ('response' in resolvedTarget) {
               const { response: targetResponse } = resolvedTarget;
               response = targetResponse;
             } else {
@@ -187,6 +207,11 @@ export async function handleRequest(request, env, ctx) {
 
   const responseWithCors = (() => {
     const headers = addCorsHeaders(new Headers(response.headers), request, config);
+
+    if (rateLimitState) {
+      applyRateLimitHeaders(headers, rateLimitState);
+    }
+
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -194,7 +219,14 @@ export async function handleRequest(request, env, ctx) {
     });
   })();
 
-  return isProtocolRequest(requestContext)
-    ? responseWithCors
-    : addPerformanceHeaders(responseWithCors, monitor);
+  if (isProtocolRequest(requestContext)) {
+    return responseWithCors;
+  }
+
+  // 落地页用内联样式，需要放行 style-src 'unsafe-inline' 的 CSP。
+  return addPerformanceHeaders(
+    responseWithCors,
+    monitor,
+    isLandingPage ? LANDING_PAGE_CONTENT_SECURITY_POLICY : undefined
+  );
 }

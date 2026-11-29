@@ -22,6 +22,7 @@ import {
   shouldRewriteTextResponse
 } from '../utils/rewrite.js';
 import { resolveCachePolicy, resolveResponseCachePolicy } from '../upstream/cache-policy.js';
+import { applyForceDownload } from '../utils/force-download.js';
 import { addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 
 /**
@@ -181,6 +182,11 @@ async function finalizeSuccessfulResponse({
 
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Accept-Ranges', 'bytes');
+
+    // 强制下载：这里判定内容类型时拿到的已经是"跟随重定向之后"的最终响应
+    // （Cloudflare 的 fetch 默认 follow，通用路由则在 fetch-upstream 里手动逐跳跟随），
+    // 所以 302 到登录页/同意页这类情况会按最终页面的类型重新判定。
+    applyForceDownload({ headers, mode: config.FORCE_DOWNLOAD, targetUrl });
 
     if (!headers.has('Content-Length') && response.status === 200) {
       try {

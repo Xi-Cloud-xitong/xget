@@ -19,18 +19,35 @@
 import { SORTED_PLATFORMS } from './platform-index.js';
 import { transformPath } from './platform-transformers.js';
 import { normalizeRegistryApiPath } from '../protocols/docker.js';
+import { UPSTREAM_PROJECT_URL, createLandingPageResponse } from '../response/homepage.js';
 import { shouldVaryCacheByOrigin } from '../upstream/cache-policy.js';
 import { createErrorResponse } from '../utils/security.js';
 
-export const HOME_PAGE_URL = 'https://github.com/xixu-me/Xget';
+/**
+ * 原项目地址；保留该导出名以兼容既有引用（真正的定义在 `response/homepage.js`）。
+ */
+export const HOME_PAGE_URL = UPSTREAM_PROJECT_URL;
 
 /**
- * Creates the canonical homepage redirect response.
- * @returns {Response} Redirect response to the Xget homepage.
+ * 首页落地页响应。
+ *
+ * 早期实现是 302 跳转到 GitHub 仓库，现在改为直接返回自包含的 HTML 落地页
+ * （服务名、本实例源码、原项目、AGPL-3.0 声明、用法示例）。
+ * @param {{
+ *   config?: import('../config/index.js').ApplicationConfig,
+ *   request?: Request
+ * }} [options]
+ * @returns {Response} HTML landing page response.
  */
-export function createHomepageRedirect() {
-  return Response.redirect(HOME_PAGE_URL, 302);
+export function createHomepageResponse(options = {}) {
+  return createLandingPageResponse(options);
 }
+
+/**
+ * 兼容旧导出名：行为已从 302 跳转改为返回 HTML 落地页。
+ * @deprecated 使用 {@link createHomepageResponse}。
+ */
+export const createHomepageRedirect = createHomepageResponse;
 
 /**
  * Normalizes request paths before platform routing.
@@ -75,7 +92,8 @@ export function normalizeEffectivePath(url, isDocker) {
  *   shouldVaryCacheByOrigin: boolean,
  *   targetPath: string,
  *   targetUrl: string
- * } | { response: Response }} Target metadata or an early redirect response.
+ * } | { homepage: true }} Target metadata, or a marker telling the caller to render the
+ *   HTML landing page (unknown platform / bare platform path).
  */
 export function resolveTarget(url, effectivePath, platforms) {
   const platform =
@@ -85,12 +103,13 @@ export function resolveTarget(url, effectivePath, platforms) {
     }) || effectivePath.split('/')[1];
 
   if (!platform || !platforms[platform]) {
-    return { response: createHomepageRedirect() };
+    // 未知平台：交给调用方先尝试通用路由，再回落到落地页。
+    return { homepage: true };
   }
 
   const platformPath = `/${platform.replace(/-/g, '/')}`;
   if (effectivePath === platformPath || effectivePath === `${platformPath}/`) {
-    return { response: createHomepageRedirect() };
+    return { homepage: true };
   }
 
   const transformedPath = transformPath(effectivePath, platform);

@@ -74,6 +74,12 @@ export function addCorsHeaders(headers, request, config) {
 }
 
 /**
+ * Default Content-Security-Policy used for proxied responses.
+ */
+export const DEFAULT_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; img-src 'self'; script-src 'none'";
+
+/**
  * Adds comprehensive security headers to response headers.
  *
  * applies industry-standard security headers including:
@@ -84,14 +90,16 @@ export function addCorsHeaders(headers, request, config) {
  * - Content-Security-Policy (resource loading restrictions)
  * - Permissions-Policy (privacy-invasive feature restrictions)
  * @param {Headers} headers - Headers object to modify (mutates in place)
+ * @param {string} [contentSecurityPolicy] - Override for the Content-Security-Policy value
+ *   (the HTML landing page needs `style-src 'unsafe-inline'` for its inline stylesheet)
  * @returns {Headers} Modified headers object (same reference)
  */
-export function addSecurityHeaders(headers) {
+export function addSecurityHeaders(headers, contentSecurityPolicy = DEFAULT_CONTENT_SECURITY_POLICY) {
   headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
   headers.set('X-Frame-Options', 'DENY');
   headers.set('X-XSS-Protection', '1; mode=block');
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  headers.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; script-src 'none'");
+  headers.set('Content-Security-Policy', contentSecurityPolicy);
   headers.set('Permissions-Policy', 'interest-cohort=()');
   return headers;
 }

@@ -22,3 +22,18 @@ invocation_logs = true
 enabled = true
 persist = true
 head_sampling_rate = 1
+
+# ---------------------------------------------------------------------------
+# IP 限流计数器（Cloudflare KV，binding 名固定为 RATE_LIMIT_KV）
+#
+# 启用步骤：
+#   wrangler kv namespace create RATE_LIMIT_KV
+# 把输出的 namespace id 填到下面，并取消注释。
+#
+# 不绑定也能部署：限流会退化为进程内 Map（每 isolate 一份），
+# 响应头会标成 X-RateLimit-Store: memory。
+# KV 是最终一致存储，计数为近似值，详见 src/utils/ratelimit.js 顶部说明。
+# ---------------------------------------------------------------------------
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "<NAMESPACE_ID>"

@@ -26,6 +26,7 @@ import {
 } from '../protocols/docker.js';
 import { configureGitHeaders } from '../protocols/git.js';
 import { configureHuggingFaceHeaders } from '../protocols/huggingface.js';
+import { GENERIC_PLATFORM, followGenericRedirects } from '../routing/generic-target.js';
 import { createErrorResponse } from '../utils/security.js';
 
 const MEDIA_FILE_PATTERN =
@@ -178,9 +179,11 @@ async function followDockerRedirectIfNeeded(response, targetUrl, finalFetchOptio
 }
 
 /**
- * Executes the upstream fetch, including HEAD fallback probing and Docker redirect handling.
+ * Executes the upstream fetch, including HEAD fallback probing, Docker redirect handling and
+ * generic-route redirect validation.
  * @param {{
  *   fetchOptions: RequestInit,
+ *   platform: string,
  *   request: Request,
  *   requestContext: {
  *     isDocker: boolean
@@ -188,15 +191,26 @@ async function followDockerRedirectIfNeeded(response, targetUrl, finalFetchOptio
  *   requestHeaders: Headers,
  *   targetUrl: string
  * }} options
- * @returns {Promise<Response>} Upstream response.
+ * @returns {Promise<{ response: Response, responseGeneratedLocally: boolean }>} Upstream response
+ *   and whether it was synthesized locally (a rejected redirect hop).
  */
-async function executeFetch({ fetchOptions, request, requestContext, requestHeaders, targetUrl }) {
+async function executeFetch({
+  fetchOptions,
+  platform,
+  request,
+  requestContext,
+  requestHeaders,
+  targetUrl
+}) {
   const finalFetchOptions = /** @type {RequestInit} */ ({
     ...fetchOptions,
     signal: /** @type {AbortSignal} */ (fetchOptions.signal)
   });
+  const isGenericTarget = platform === GENERIC_PLATFORM;
+  // 通用路由要逐跳校验私网地址，所以必须手动跟随重定向。
+  const followsRedirectsManually = requestContext.isDocker || isGenericTarget;
 
-  if (requestContext.isDocker) {
+  if (followsRedirectsManually) {
     finalFetchOptions.redirect = 'manual';
   }
 
@@ -204,7 +218,8 @@ async function executeFetch({ fetchOptions, request, requestContext, requestHead
   if (request.method === 'HEAD') {
     response = await fetch(targetUrl, finalFetchOptions);
 
-    if (response.ok && !response.headers.get('Content-Length')) {
+    // 通用路由的 HEAD 探测会再发一次 fetch，无法保证跳转经过校验，直接跳过。
+    if (!isGenericTarget && response.ok && !response.headers.get('Content-Length')) {
       const rangeHeaders = new Headers(requestHeaders);
       rangeHeaders.set('Range', 'bytes=0-0');
 
@@ -246,7 +261,25 @@ async function executeFetch({ fetchOptions, request, requestContext, requestHead
     response = await followDockerRedirectIfNeeded(response, targetUrl, finalFetchOptions);
   }
 
-  return response;
+  if (isGenericTarget) {
+    // 只有无请求体的 GET/HEAD 才能安全重放；其它方法直接把 3xx 交给客户端。
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return { response, responseGeneratedLocally: false };
+    }
+
+    const followed = await followGenericRedirects({
+      fetchOptions: finalFetchOptions,
+      response,
+      targetUrl
+    });
+
+    return {
+      response: followed.response,
+      responseGeneratedLocally: followed.blocked !== null
+    };
+  }
+
+  return { response, responseGeneratedLocally: false };
 }
 
 /**
@@ -376,13 +409,22 @@ export async function fetchUpstreamResponse({
       timeoutId = setTimeout(() => controller.abort(), config.TIMEOUT_SECONDS * 1000);
 
       fetchOptions.signal = controller.signal;
-      response = await executeFetch({
+      const executed = await executeFetch({
         fetchOptions,
+        platform,
         request,
         requestContext,
         requestHeaders,
         targetUrl
       });
+      response = executed.response;
+
+      if (executed.responseGeneratedLocally) {
+        // 重定向目标落在私网：保留本地生成的 403 JSON，不要被错误包装改写。
+        responseGeneratedLocally = true;
+        monitor.mark('blocked_redirect_target');
+        break;
+      }
 
       if (response.ok || response.status === 206) {
         monitor.mark('success');

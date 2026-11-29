@@ -17,6 +17,20 @@
  */
 
 import { PLATFORMS } from './platform-catalog.js';
+import { resolveForceDownloadMode } from '../utils/force-download.js';
+
+/**
+ * 本实例（改版）源码基线 commit：fork 仓库 `Xi-Cloud-xitong/xget`。
+ * 部署时应通过 `SOURCE_COMMIT` 或 `SOURCE_URL` 覆盖成"包含本次改动"的提交。
+ */
+export const DEFAULT_SOURCE_COMMIT = '1ce9645bc03051fbed7ac8e9477dc8d2113f2972';
+
+/** 本实例源码默认地址（fork 仓库 + 基线 commit）。 */
+export const DEFAULT_SOURCE_URL =
+  `https://github.com/Xi-Cloud-xitong/xget/tree/${DEFAULT_SOURCE_COMMIT}`;
+
+/** 默认服务名。 */
+export const DEFAULT_SITE_NAME = 'Xget';
 
 /**
  * Parses an environment value as an integer at or above the configured minimum.
@@ -42,6 +56,21 @@ function parseIntegerAtLeast(value, fallback, minimum = 1) {
  */
 function parsePositiveInteger(value, fallback) {
   return parseIntegerAtLeast(value, fallback, 1);
+}
+
+/**
+ * Parses an environment value as a non-empty string.
+ * @param {unknown} value Environment value.
+ * @param {string} fallback Fallback used for missing or invalid values.
+ * @returns {string} Trimmed string or fallback.
+ */
+function parseString(value, fallback) {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  return trimmed === '' ? fallback : trimmed;
 }
 
 /**
@@ -78,6 +107,9 @@ function parsePositiveInteger(value, fallback) {
  * @property {number} RETRY_DELAY_MS - Delay between retry attempts in milliseconds (default: 1000)
  * @property {number} CACHE_DURATION - Fallback cache duration in seconds for mutable successful responses (default: 300)
  * @property {SecurityConfig} SECURITY - Security-related configurations
+ * @property {'strict' | 'html'} FORCE_DOWNLOAD - 强制下载模式：strict 全部 attachment，html 仅 HTML 强制
+ * @property {{ MAX_REQUESTS: number, WINDOW_SECONDS: number }} RATE_LIMIT - IP 限流配置（默认 120 请求 / 60 秒固定窗口）
+ * @property {{ NAME: string, SOURCE_URL: string }} SITE - 落地页信息（服务名与本实例源码地址）
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
  * @example
  * // Default configuration
@@ -119,6 +151,12 @@ function parsePositiveInteger(value, fallback) {
  * - `ALLOWED_METHODS` - Comma-separated HTTP methods (default: 'GET,HEAD')
  * - `ALLOWED_ORIGINS` - Comma-separated CORS origins (default: '*')
  * - `MAX_PATH_LENGTH` - Override max path length (default: 2048)
+ * - `FORCE_DOWNLOAD` - Force-download mode: `strict` (default, all responses) or `html` (HTML only)
+ * - `RATE_LIMIT_MAX_REQUESTS` - Requests allowed per IP per window (default: 120)
+ * - `RATE_LIMIT_WINDOW_SECONDS` - Fixed rate-limit window in seconds (default: 60)
+ * - `SITE_NAME` - Service name shown on the landing page (default: `Xget`)
+ * - `SOURCE_URL` - This instance's source URL shown on the landing page
+ * - `SOURCE_COMMIT` - Commit used to build the default `SOURCE_URL` when `SOURCE_URL` is unset
  * @param {Record<string, unknown>} env - Environment variables from Cloudflare Workers env object
  * @returns {ApplicationConfig} Complete application configuration with applied overrides
  * @example
@@ -170,6 +208,7 @@ export function createConfig(env = {}) {
           .map(origin => origin.trim())
           .filter(Boolean)
       : ['*'];
+  const sourceCommit = parseString(env.SOURCE_COMMIT, DEFAULT_SOURCE_COMMIT);
 
   return {
     TIMEOUT_SECONDS: parsePositiveInteger(env.TIMEOUT_SECONDS, 30),
@@ -180,6 +219,18 @@ export function createConfig(env = {}) {
       ALLOWED_METHODS: allowedMethods.length ? allowedMethods : ['GET', 'HEAD'],
       ALLOWED_ORIGINS: allowedOrigins.length ? allowedOrigins : ['*'],
       MAX_PATH_LENGTH: parsePositiveInteger(env.MAX_PATH_LENGTH, 2048)
+    },
+    FORCE_DOWNLOAD: resolveForceDownloadMode(env.FORCE_DOWNLOAD),
+    RATE_LIMIT: {
+      MAX_REQUESTS: parsePositiveInteger(env.RATE_LIMIT_MAX_REQUESTS, 120),
+      WINDOW_SECONDS: parsePositiveInteger(env.RATE_LIMIT_WINDOW_SECONDS, 60)
+    },
+    SITE: {
+      NAME: parseString(env.SITE_NAME, DEFAULT_SITE_NAME),
+      SOURCE_URL: parseString(
+        env.SOURCE_URL,
+        `https://github.com/Xi-Cloud-xitong/xget/tree/${sourceCommit}`
+      )
     },
     PLATFORMS
   };

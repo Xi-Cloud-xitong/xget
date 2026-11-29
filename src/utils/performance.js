@@ -76,12 +76,13 @@ export class PerformanceMonitor {
  * **Note:** This header is only added to non-protocol responses (not Git/Docker/AI).
  * @param {Response} response - The original response object
  * @param {PerformanceMonitor} monitor - Performance monitor instance with collected metrics
+ * @param {string} [contentSecurityPolicy] - Override for the Content-Security-Policy value
  * @returns {Response} New response with added performance and security headers
  */
-export function addPerformanceHeaders(response, monitor) {
+export function addPerformanceHeaders(response, monitor, contentSecurityPolicy) {
   const headers = new Headers(response.headers);
   headers.set('X-Performance-Metrics', JSON.stringify(monitor.getMetrics()));
-  addSecurityHeaders(headers);
+  addSecurityHeaders(headers, contentSecurityPolicy);
   return new Response(response.body, {
     status: response.status,
     headers

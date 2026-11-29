@@ -3,33 +3,39 @@ import { describe, expect, it } from 'vitest';
 
 describe('Xget Core Functionality', () => {
   describe('Basic Request Handling', () => {
-    it('should redirect root path to homepage', async () => {
-      const response = await SELF.fetch('https://example.com/', { redirect: 'manual' });
-      expect(response.status).toBe(302);
-      expect(response.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+    it('should serve the HTML landing page at the root path', async () => {
+      const response = await SELF.fetch('https://example.com/');
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Location')).toBeNull();
+      expect(response.headers.get('Content-Type')).toContain('text/html');
+
+      const body = await response.text();
+      expect(body).toContain('https://github.com/xixu-me/Xget');
+      expect(body).toContain('AGPL-3.0');
     });
 
-    it('should redirect platform prefix without path to homepage', async () => {
+    it('should serve the landing page for platform prefixes without a path', async () => {
       // Test with /gh (no trailing slash)
-      const response1 = await SELF.fetch('https://example.com/gh', { redirect: 'manual' });
-      expect(response1.status).toBe(302);
-      expect(response1.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+      const response1 = await SELF.fetch('https://example.com/gh');
+      expect(response1.status).toBe(200);
+      expect(response1.headers.get('Location')).toBeNull();
 
       // Test with /gh/ (with trailing slash)
-      const response2 = await SELF.fetch('https://example.com/gh/', { redirect: 'manual' });
-      expect(response2.status).toBe(302);
-      expect(response2.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+      const response2 = await SELF.fetch('https://example.com/gh/');
+      expect(response2.status).toBe(200);
+      expect(response2.headers.get('Location')).toBeNull();
 
       // Test with multi-part platform prefix (e.g., /ip/openai)
-      const response3 = await SELF.fetch('https://example.com/ip/openai', { redirect: 'manual' });
-      expect(response3.status).toBe(302);
-      expect(response3.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+      const response3 = await SELF.fetch('https://example.com/ip/openai');
+      expect(response3.status).toBe(200);
+      expect(response3.headers.get('Location')).toBeNull();
     });
 
-    it('should redirect invalid platform prefix to homepage', async () => {
-      const response = await SELF.fetch('https://example.com/invalid/test', { redirect: 'manual' });
-      expect(response.status).toBe(302);
-      expect(response.headers.get('Location')).toBe('https://github.com/xixu-me/Xget');
+    it('should serve the landing page for invalid platform prefixes', async () => {
+      const response = await SELF.fetch('https://example.com/invalid/test');
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Location')).toBeNull();
+      expect(await response.text()).toContain('<!DOCTYPE html>');
     });
 
     it('should include security headers in all responses', async () => {

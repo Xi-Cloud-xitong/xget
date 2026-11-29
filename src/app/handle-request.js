@@ -123,9 +123,13 @@ export async function handleRequest(request, env, ctx) {
             const resolvedTarget = resolveTarget(url, effectivePath, config.PLATFORMS);
             // Known platform prefixes win; everything else falls back to the
             // generic `/{scheme}/{host}/{path}` form on EdgeOne.
-            const target = 'response' in resolvedTarget
-              ? resolveGenericFallback(request.url, resolvedTarget.response)
-              : resolvedTarget;
+            // resolveTarget 对「未知前缀」返回 { unmatched: true }（不再 302 到上游），
+            // 这里先试通用路由，兜不住就是 404。
+            const target = 'unmatched' in resolvedTarget
+              ? resolveGenericFallback(request.url, createErrorResponse('Unknown path', 404))
+              : 'response' in resolvedTarget
+                ? resolveGenericFallback(request.url, resolvedTarget.response)
+                : resolvedTarget;
 
             if ('response' in target) {
               const { response: targetResponse } = target;

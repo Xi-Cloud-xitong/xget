@@ -46,14 +46,6 @@ export const DEFAULT_SITE_NAME = 'Xget';
 export const HOMEPAGE_EXAMPLE_TARGET = 'https://github.com/user/repo/archive/main.zip';
 
 /**
- * Creates the canonical homepage redirect response.
- * @returns {Response} Redirect response to the Xget homepage.
- */
-export function createHomepageRedirect() {
-  return Response.redirect(HOME_PAGE_URL, 302);
-}
-
-/**
  * Escapes a value for embedding in HTML text and attribute values.
  * @param {string} value Raw value.
  * @returns {string} HTML-escaped value.
@@ -216,12 +208,15 @@ export function resolveTarget(url, effectivePath, platforms) {
     }) || effectivePath.split('/')[1];
 
   if (!platform || !platforms[platform]) {
-    return { response: createHomepageRedirect() };
+    // 不再 302 到上游仓库：一是非 http(s) 协议应明确 403，二是把 AGPL 的
+    // 「对应源码」指到原项目而非本改版是错的。未知路径统一交回调用方，
+    // 由通用路由接管，接管不了再 404。
+    return { unmatched: true };
   }
 
   const platformPath = `/${platform.replace(/-/g, '/')}`;
   if (effectivePath === platformPath || effectivePath === `${platformPath}/`) {
-    return { response: createHomepageRedirect() };
+    return { unmatched: true };
   }
 
   const transformedPath = transformPath(effectivePath, platform);

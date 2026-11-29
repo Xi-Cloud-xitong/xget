@@ -53,7 +53,10 @@ export const MAX_GENERIC_REDIRECTS = 3
  */
 export const GENERIC_REJECTION_HEADER = 'X-Xget-Generic-Rejection'
 
-const GENERIC_PATH_PREFIX_PATTERN = /^\/https?:\/\//i
+// 任何 `<scheme>://` 形态都当作通用路由候选，再由 validateGenericTargetUrl 拒绝
+// 非 http(s) 的协议并返回 403。只匹配 https? 会把 /ftp://... 当成普通未知路径
+// 返回 404，与另外两个分支（明确 403）行为不一致。
+const GENERIC_PATH_PREFIX_PATTERN = /^\/[a-z][a-z0-9+.-]*:\/\//i
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const BLOCKED_HOSTNAMES = new Set(['localhost'])
 const BLOCKED_HOSTNAME_SUFFIXES = ['.localhost', '.local', '.internal']

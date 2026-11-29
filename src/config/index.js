@@ -108,7 +108,7 @@ function parseString(value, fallback) {
  * @property {number} CACHE_DURATION - Fallback cache duration in seconds for mutable successful responses (default: 300)
  * @property {SecurityConfig} SECURITY - Security-related configurations
  * @property {'strict' | 'html'} FORCE_DOWNLOAD - 强制下载模式：strict 全部 attachment，html 仅 HTML 强制
- * @property {{ MAX_REQUESTS: number, WINDOW_SECONDS: number }} RATE_LIMIT - IP 限流配置（默认 120 请求 / 60 秒固定窗口）
+ * @property {{ MAX_REQUESTS: number, WINDOW_SECONDS: number }} RATE_LIMIT - IP 限流配置（默认 120 请求 / 60 秒）；原生 binding 模式下真正的阈值由 wrangler.toml 的 [[ratelimits]] 决定，这里的值只用于响应头与降级路径
  * @property {{ NAME: string, SOURCE_URL: string }} SITE - 落地页信息（服务名与本实例源码地址）
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
  * @example

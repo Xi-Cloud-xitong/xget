@@ -17,28 +17,38 @@
  */
 
 /**
- * 基于客户端 IP 的固定窗口限流（Cloudflare Workers 版）。
+ * 基于客户端 IP 的限流（Cloudflare Workers 版）。
  *
- * 实现方式：
- * - 客户端 IP 取 Workers 注入的 `CF-Connecting-IP`（客户端无法伪造，Cloudflare 会覆盖它）；
- * - 计数器存 Cloudflare KV（binding 名 `RATE_LIMIT_KV`），键为 `rl:<ip>:<floor(now/60)>`；
- * - KV 未绑定或读写失败时，退化为进程内 `Map`（每个 isolate 一份），
- *   响应头 `X-RateLimit-Store: memory` 标明；
- * - 拿不到 IP 时不做限流，响应头 `X-RateLimit-Store: none`。
+ * 客户端 IP 取 Workers 注入的 `CF-Connecting-IP`（Cloudflare 会覆盖客户端伪造值）。
  *
- * **KV 最终一致性的局限（重要）**：
- * KV 是"读多写少"的最终一致存储，写入在一个数据中心提交后要几十秒才扩散到全网，
- * 而且同一个 key 的写入在边缘会被合并、跨 colo 的并发自增会互相覆盖。
- * 因此 KV 计数只能得到**近似值**：突发流量下实际放行数会超过阈值，
- * 不同 colo 各自看到的计数也不一致。要精确限流需要用 Durable Object 或
- * Cloudflare 的 Rate Limiting binding；这里按规格使用 KV，故如实标注为近似限流。
- * 另外 KV 每个 key 每秒只允许 1 次写入，高频场景的写操作可能被丢弃或限流，
- * 这种情况下本模块会回退到进程内计数（`X-RateLimit-Store: memory`）。
+ * 存储按优先级三级降级，响应头 `X-RateLimit-Store` 会如实标明用的是哪一级：
+ *
+ * 1. `native` —— Cloudflare 原生 Rate Limiting binding（`env.RATE_LIMIT`）。
+ *    wrangler.toml 里的 `[[ratelimits]]` 定义阈值，运行时调用
+ *    `env.RATE_LIMIT.limit({ key })` 得到 `{ success }`。计数由 Cloudflare 在**每个 colo**
+ *    本地维护、后台同步，不依赖任何自建存储，也没有 KV 的读写延迟问题 —— 这是 CF 上的首选。
+ * 2. `kv` —— 旧的 `RATE_LIMIT_KV` 计数器（`rl:<ip>:<floor(now/60)>` 读-改-写）。
+ *    **实测不可靠**：KV 最终一致，`get` 读不到刚 `put` 的值，每次读都是空 → 每次都从 0 加 1，
+ *    计数永远停在 1，限流实际不生效。仅在没配原生 binding 且 KV 恰好可用时作为兜底，
+ *    不能当作真正的限流。
+ * 3. `memory` —— 进程内 `Map`（每个 isolate 一份）。最后兜底，跨 isolate/colo 不共享。
+ *
+ * 已知局限：
+ * - 原生 binding 的计数**按 Cloudflare location 分别统计**，全球流量不会汇总成一个限额；
+ *   官方文档明确说明它是"近似限流"，突发流量可能超过阈值。
+ * - 原生 binding 的 `limit()` 只返回 `success`，**不返回剩余次数**，所以 `native` 模式下
+ *   一律不发 `X-RateLimit-Remaining`（放行和 429 都不发，避免报一个编出来的数字）；
+ *   `X-RateLimit-Limit` 仍然给出，取自配置，需与 wrangler.toml 的 `simple.limit` 一致。
+ * - 原生 binding 不暴露窗口边界，429 的 `Retry-After` 按配置的窗口长度给保守值。
+ * - 要跨 colo 的严格限额只能用 Durable Object；本模块按平台最优做法使用原生 binding。
  */
 
 import { addSecurityHeaders } from './security.js'
 
-/** KV binding 名称。 */
+/** 原生 Rate Limiting binding 名称（与 wrangler.toml 的 `name` 一致）。 */
+const NATIVE_BINDING_NAME = 'RATE_LIMIT'
+
+/** KV binding 名称（降级路径）。 */
 const KV_BINDING_NAME = 'RATE_LIMIT_KV'
 
 /** 默认窗口内允许的请求数。 */
@@ -75,7 +85,22 @@ export function getClientIp(request) {
 }
 
 /**
- * 读取 KV binding。
+ * 读取原生 Rate Limiting binding。
+ * @param {Record<string, unknown>} env Workers 环境变量。
+ * @returns {{ limit: Function } | null} 原生 binding 或 null。
+ */
+function getNativeLimiter(env) {
+  const limiter = env && typeof env === 'object' ? env[NATIVE_BINDING_NAME] : null
+
+  if (limiter && typeof /** @type {{ limit?: unknown }} */ (limiter).limit === 'function') {
+    return /** @type {{ limit: Function }} */ (limiter)
+  }
+
+  return null
+}
+
+/**
+ * 读取 KV binding（降级路径）。
  * @param {Record<string, unknown>} env Workers 环境变量。
  * @returns {{ get: Function, put: Function } | null} KV binding 或 null。
  */
@@ -95,14 +120,18 @@ function getKvBinding(env) {
 
 /**
  * 读取限流配置。
+ *
+ * 注意：`native` 模式下真正的阈值由 wrangler.toml 的 `[[ratelimits]] simple` 决定，
+ * 这里的值只用于 `X-RateLimit-Limit` 头与降级路径的计数窗口，两者必须保持一致。
  * @param {import('../config/index.js').ApplicationConfig} [config]
  * @returns {{ limit: number, windowSeconds: number }} Rate limit settings.
  */
 function getRateLimitSettings(config) {
   const rateLimit = config && config.RATE_LIMIT ? config.RATE_LIMIT : {}
-  const limit = Number.isInteger(rateLimit.MAX_REQUESTS) && rateLimit.MAX_REQUESTS > 0
-    ? rateLimit.MAX_REQUESTS
-    : DEFAULT_LIMIT
+  const limit =
+    Number.isInteger(rateLimit.MAX_REQUESTS) && rateLimit.MAX_REQUESTS > 0
+      ? rateLimit.MAX_REQUESTS
+      : DEFAULT_LIMIT
   const windowSeconds =
     Number.isInteger(rateLimit.WINDOW_SECONDS) && rateLimit.WINDOW_SECONDS > 0
       ? rateLimit.WINDOW_SECONDS
@@ -112,7 +141,7 @@ function getRateLimitSettings(config) {
 }
 
 /**
- * 计算当前固定窗口的计数键。
+ * 计算降级路径（KV / 进程内）的固定窗口计数键。
  * @param {string} ip 客户端 IP。
  * @param {number} now 当前时间戳（毫秒）。
  * @param {number} windowSeconds 窗口长度（秒）。
@@ -135,7 +164,7 @@ function getRetryAfterSeconds(now, windowSeconds) {
 }
 
 /**
- * 用 KV 自增计数器（读-改-写，最终一致）。
+ * 用 KV 自增计数器（读-改-写；KV 最终一致，计数只可能偏低，见文件头说明）。
  * @param {{ get: Function, put: Function }} kv KV binding。
  * @param {string} key 计数键。
  * @param {number} windowSeconds 窗口长度（秒）。
@@ -169,7 +198,7 @@ function sweepMemoryCounters(now) {
 }
 
 /**
- * 用进程内 Map 自增计数器（KV 不可用时的兜底）。
+ * 用进程内 Map 自增计数器（最后兜底）。
  * @param {string} key 计数键。
  * @param {number} now 当前时间戳（毫秒）。
  * @param {number} windowSeconds 窗口长度（秒）。
@@ -193,7 +222,12 @@ function incrementInMemory(key, now, windowSeconds) {
 
 /**
  * 构造 429 响应。
- * @param {{ limit: number, retryAfter: number, store: string, windowSeconds: number }} state 限流状态。
+ * @param {{
+ *   limit: number,
+ *   retryAfter: number,
+ *   store: string,
+ *   windowSeconds: number
+ * }} state 限流状态。
  * @returns {Response} 429 response.
  */
 function createRateLimitResponse(state) {
@@ -201,6 +235,7 @@ function createRateLimitResponse(state) {
     error: 'Too Many Requests',
     limit: state.limit,
     retryAfter: state.retryAfter,
+    store: state.store,
     windowSeconds: state.windowSeconds
   })
   const headers = addSecurityHeaders(
@@ -219,6 +254,9 @@ function createRateLimitResponse(state) {
 
 /**
  * 把限流结果写进响应头。
+ *
+ * `native` 模式拿不到剩余次数（binding 只返回 `success`），因此不发
+ * `X-RateLimit-Remaining`；其余模式（kv / memory）会给出准确值。
  * @param {Headers} headers 响应头。
  * @param {{
  *   limit?: number,
@@ -237,7 +275,10 @@ export function applyRateLimitHeaders(headers, state) {
   }
 
   headers.set('X-RateLimit-Limit', String(state.limit))
-  headers.set('X-RateLimit-Remaining', String(state.remaining))
+
+  if (typeof state.remaining === 'number') {
+    headers.set('X-RateLimit-Remaining', String(state.remaining))
+  }
 
   return headers
 }
@@ -270,22 +311,50 @@ export async function enforceRateLimit({ config, env, request }) {
 
   const { limit, windowSeconds } = getRateLimitSettings(config)
   const now = Date.now()
+
+  // 一级：Cloudflare 原生 Rate Limiting binding（按 colo 计数，无存储依赖）。
+  const nativeLimiter = getNativeLimiter(env)
+
+  if (nativeLimiter) {
+    try {
+      const result = await nativeLimiter.limit({ key: ip })
+      const allowed = !result || result.success !== false
+
+      if (!allowed) {
+        // 不给 remaining：binding 只返回 success，这里没有可信的剩余次数可报。
+        const state = {
+          limit,
+          retryAfter: windowSeconds,
+          store: 'native',
+          windowSeconds
+        }
+
+        return { response: createRateLimitResponse(state), state }
+      }
+
+      return { response: null, state: { limit, store: 'native', windowSeconds } }
+    } catch (error) {
+      // binding 调用异常（例如本地 dev 未模拟）：继续降级。
+      console.warn('Native rate limit binding failed, falling back:', error)
+    }
+  }
+
+  // 二级：KV 计数器（最终一致，实测读不到刚写入的值，只能算兜底）。
   const key = buildRateLimitKey(ip, now, windowSeconds)
   const kv = getKvBinding(env)
-
   let count
-  let store = 'memory'
 
   if (kv) {
     try {
       count = await incrementWithKv(kv, key, windowSeconds)
-      store = 'kv'
     } catch (error) {
-      // KV 不可用（未绑定、配额、写入限频等）时退化到进程内计数。
       console.warn('Rate limit KV unavailable, falling back to in-memory counters:', error)
     }
   }
 
+  let store = 'kv'
+
+  // 三级：进程内 Map。
   if (typeof count !== 'number') {
     count = incrementInMemory(key, now, windowSeconds)
     store = 'memory'

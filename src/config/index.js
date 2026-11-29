@@ -17,6 +17,19 @@
  */
 
 import { PLATFORMS } from './platform-catalog.js';
+import { DEFAULT_SITE_NAME, DEFAULT_SOURCE_URL } from '../response/homepage.js';
+import { resolveForceDownloadMode } from '../utils/force-download.js';
+
+/**
+ * Maximum number of upstream fetch attempts on ESA.
+ *
+ * The runtime allows 4 `fetch` subrequests per invocation and a single request
+ * may need: manifest fetch (1) + auth-token fetch (2) + authenticated retry (3)
+ * + one redirect hop (4). A retry loop on top of that would exceed the budget
+ * and fail the whole invocation, so ESA runs exactly one attempt per hop chain:
+ * `MAX_RETRIES` is clamped to this value no matter what the environment says.
+ */
+export const ESA_MAX_FETCH_ATTEMPTS = 1;
 
 /**
  * Parses an environment value as an integer at or above the configured minimum.
@@ -42,6 +55,21 @@ function parseIntegerAtLeast(value, fallback, minimum = 1) {
  */
 function parsePositiveInteger(value, fallback) {
   return parseIntegerAtLeast(value, fallback, 1);
+}
+
+/**
+ * Parses an environment value as a non-empty trimmed string.
+ * @param {unknown} value Environment value.
+ * @param {string} fallback Fallback used for missing or blank values.
+ * @returns {string} Parsed string or fallback.
+ */
+function parseString(value, fallback) {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+
+  const trimmed = value.trim();
+  return trimmed === '' ? fallback : trimmed;
 }
 
 /**
@@ -71,12 +99,17 @@ function parsePositiveInteger(value, fallback) {
  *
  * This configuration controls timeout behavior, retry logic, caching, security policies,
  * and platform URL mappings. All values can be overridden via environment variables
- * in Cloudflare Workers.
+ * on the Aliyun ESA runtime.
  * @typedef {object} ApplicationConfig
  * @property {number} TIMEOUT_SECONDS - Request timeout in seconds (default: 30)
  * @property {number} MAX_RETRIES - Maximum number of retry attempts for failed requests (default: 3)
  * @property {number} RETRY_DELAY_MS - Delay between retry attempts in milliseconds (default: 1000)
  * @property {number} CACHE_DURATION - Fallback cache duration in seconds for mutable successful responses (default: 300)
+ * @property {'strict' | 'html'} FORCE_DOWNLOAD - Forced-download mode (default: 'strict')
+ * @property {string} SITE_NAME - Landing page service name (default: 'Xget')
+ * @property {string} SOURCE_URL - Corresponding-source link advertised on the landing page
+ * @property {number} RATE_LIMIT_PER_MINUTE - Per-IP request budget per 60s window (default: 120, 0 disables)
+ * @property {string} EDGEKV_NAMESPACE - EdgeKV namespace holding the rate limit counters
  * @property {SecurityConfig} SECURITY - Security-related configurations
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
  * @example
@@ -108,7 +141,7 @@ function parsePositiveInteger(value, fallback) {
  * Creates application configuration with environment variable overrides.
  *
  * This function merges default configuration values with environment-specific overrides
- * provided by Cloudflare Workers. Environment variables are parsed as integers where
+ * provided by the ESA function environment. Environment variables are parsed as integers where
  * applicable, and fallback to defaults if parsing fails or values are missing.
  *
  * **Environment variable mapping:**
@@ -116,10 +149,15 @@ function parsePositiveInteger(value, fallback) {
  * - `MAX_RETRIES` - Override max retry attempts (default: 3)
  * - `RETRY_DELAY_MS` - Override retry delay (default: 1000)
  * - `CACHE_DURATION` - Override fallback mutable cache TTL (default: 300 = 5 minutes)
+ * - `FORCE_DOWNLOAD` - `strict` (default, everything is an attachment) or `html` (only HTML)
+ * - `SITE_NAME` - Landing page service name (default: 'Xget')
+ * - `SOURCE_URL` - Corresponding-source link shown on the landing page
+ * - `RATE_LIMIT_PER_MINUTE` - Per-IP requests per 60s window (default: 120, 0 disables)
+ * - `EDGEKV_NAMESPACE` - EdgeKV namespace for rate limit counters (default: 'xget-ratelimit')
  * - `ALLOWED_METHODS` - Comma-separated HTTP methods (default: 'GET,HEAD')
  * - `ALLOWED_ORIGINS` - Comma-separated CORS origins (default: '*')
  * - `MAX_PATH_LENGTH` - Override max path length (default: 2048)
- * @param {Record<string, unknown>} env - Environment variables from Cloudflare Workers env object
+ * @param {Record<string, unknown>} env - Environment variables from the ESA function env object
  * @returns {ApplicationConfig} Complete application configuration with applied overrides
  * @example
  * // Create config with defaults (no environment variables)
@@ -173,9 +211,19 @@ export function createConfig(env = {}) {
 
   return {
     TIMEOUT_SECONDS: parsePositiveInteger(env.TIMEOUT_SECONDS, 30),
-    MAX_RETRIES: parsePositiveInteger(env.MAX_RETRIES, 3),
+    // ESA: retries are disabled, see ESA_MAX_FETCH_ATTEMPTS.
+    MAX_RETRIES: Math.min(
+      parsePositiveInteger(env.MAX_RETRIES, ESA_MAX_FETCH_ATTEMPTS),
+      ESA_MAX_FETCH_ATTEMPTS
+    ),
     RETRY_DELAY_MS: parseIntegerAtLeast(env.RETRY_DELAY_MS, 1000, 0),
     CACHE_DURATION: parsePositiveInteger(env.CACHE_DURATION, 300), // 5 minutes
+    FORCE_DOWNLOAD: resolveForceDownloadMode(env.FORCE_DOWNLOAD),
+    SITE_NAME: parseString(env.SITE_NAME, DEFAULT_SITE_NAME),
+    SOURCE_URL: parseString(env.SOURCE_URL, DEFAULT_SOURCE_URL),
+    // 0 disables per-IP limiting entirely.
+    RATE_LIMIT_PER_MINUTE: parseIntegerAtLeast(env.RATE_LIMIT_PER_MINUTE, 120, 0),
+    EDGEKV_NAMESPACE: parseString(env.EDGEKV_NAMESPACE, 'xget-ratelimit'),
     SECURITY: {
       ALLOWED_METHODS: allowedMethods.length ? allowedMethods : ['GET', 'HEAD'],
       ALLOWED_ORIGINS: allowedOrigins.length ? allowedOrigins : ['*'],
@@ -189,7 +237,7 @@ export function createConfig(env = {}) {
  * Default application configuration instance.
  *
  * This is a pre-instantiated configuration object using default values with no
- * environment overrides. In production (Cloudflare Workers), you should use
+ * environment overrides. In production (Aliyun ESA), you should use
  * `createConfig(env)` instead to allow runtime configuration.
  * @type {ApplicationConfig}
  * @example

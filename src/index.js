@@ -8,18 +8,14 @@
  * (at your option) any later version.
  */
 
-import { handleRequest } from './app/handle-request.js';
+/**
+ * Default entry for the Aliyun ESA build.
+ *
+ * The real entry point is `adapters/esa/index.js`, because ESA calls
+ * `fetch(request, context, env)` while the Workers entry called
+ * `fetch(request, env, ctx)`. This module re-exports the ESA adapter so that
+ * pointing a deploy tool at `src/index.js` can never silently install the wrong
+ * argument order.
+ */
 
-export { handleRequest } from './app/handle-request.js';
-
-export default {
-  /**
-   * Main Worker entry point.
-   * @param {Request} request
-   * @param {Record<string, unknown>} env
-   * @param {ExecutionContext} ctx
-   */
-  fetch(request, env, ctx) {
-    return handleRequest(request, env, ctx);
-  }
-};
+export { default, handleRequest } from '../adapters/esa/index.js';

@@ -22,15 +22,15 @@ import { normalizeRegistryApiPath } from '../protocols/docker.js';
 import { shouldVaryCacheByOrigin } from '../upstream/cache-policy.js';
 import { createErrorResponse } from '../utils/security.js';
 
-export const HOME_PAGE_URL = 'https://github.com/xixu-me/Xget';
-
 /**
- * Creates the canonical homepage redirect response.
- * @returns {Response} Redirect response to the Xget homepage.
+ * Marker returned when no known platform prefix matches the request path.
+ *
+ * ESA has no `302` homepage fallback anymore: `GET /` renders an HTML landing
+ * page (see `src/response/homepage.js`) and unknown paths fall through to the
+ * generic `/{scheme}/{host}/{path}` route before ending in a 404.
+ * @type {{ unmatched: true }}
  */
-export function createHomepageRedirect() {
-  return Response.redirect(HOME_PAGE_URL, 302);
-}
+export const UNMATCHED_TARGET = { unmatched: true };
 
 /**
  * Normalizes request paths before platform routing.
@@ -75,7 +75,7 @@ export function normalizeEffectivePath(url, isDocker) {
  *   shouldVaryCacheByOrigin: boolean,
  *   targetPath: string,
  *   targetUrl: string
- * } | { response: Response }} Target metadata or an early redirect response.
+ * } | { unmatched: true }} Target metadata or an unmatched marker.
  */
 export function resolveTarget(url, effectivePath, platforms) {
   const platform =
@@ -85,12 +85,12 @@ export function resolveTarget(url, effectivePath, platforms) {
     }) || effectivePath.split('/')[1];
 
   if (!platform || !platforms[platform]) {
-    return { response: createHomepageRedirect() };
+    return UNMATCHED_TARGET;
   }
 
   const platformPath = `/${platform.replace(/-/g, '/')}`;
   if (effectivePath === platformPath || effectivePath === `${platformPath}/`) {
-    return { response: createHomepageRedirect() };
+    return UNMATCHED_TARGET;
   }
 
   const transformedPath = transformPath(effectivePath, platform);

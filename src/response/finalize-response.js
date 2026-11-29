@@ -16,11 +16,20 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+/**
+ * Final response shaping for the ESA runtime.
+ *
+ * ESA has no Cache API, so this module no longer writes responses into an edge
+ * cache; it only rewrites bodies, sets cache-control hints for the ESA CDN, and
+ * applies the forced-download headers.
+ */
+
 import {
   isFlatpakReferenceFilePath,
   rewriteTextResponse,
   shouldRewriteTextResponse
 } from '../utils/rewrite.js';
+import { applyForceDownload } from '../utils/force-download.js';
 import { resolveCachePolicy, resolveResponseCachePolicy } from '../upstream/cache-policy.js';
 import { addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 
@@ -85,16 +94,13 @@ async function finalizeErrorResponse({ requestContext, response, responseGenerat
 }
 
 /**
- * Finalizes a successful upstream response, including rewriting, cache headers, and background cache writes.
+ * Finalizes a successful upstream response, including rewriting, cache headers,
+ * and forced-download headers.
  * @param {{
- *   cache: Cache | null,
- *   cacheTargetUrl: string,
  *   canUseCache: boolean,
  *   config: import('../config/index.js').ApplicationConfig,
- *   ctx: ExecutionContext,
  *   effectivePath: string,
  *   hasSensitiveHeaders: boolean,
- *   monitor: import('../utils/performance.js').PerformanceMonitor,
  *   platform: string,
  *   request: Request,
  *   requestContext: {
@@ -105,25 +111,21 @@ async function finalizeErrorResponse({ requestContext, response, responseGenerat
  *     isHF: boolean
  *   },
  *   response: Response,
- *   targetUrl?: string,
+ *   targetUrl: string,
  *   url: URL
  * }} options
  * @returns {Promise<Response>} Final proxied response.
  */
 async function finalizeSuccessfulResponse({
-  cache,
-  cacheTargetUrl,
   canUseCache,
   config,
-  ctx,
   effectivePath,
   hasSensitiveHeaders,
-  monitor,
   platform,
   request,
   requestContext,
   response,
-  targetUrl = cacheTargetUrl,
+  targetUrl,
   url
 }) {
   const { isAI, isDocker, isGit, isGitLFS, isHF } = requestContext;
@@ -196,68 +198,25 @@ async function finalizeSuccessfulResponse({
     addSecurityHeaders(headers);
   }
 
-  let finalizedResponse = new Response(responseBody, {
+  // Forced download: the content type inspected here belongs to the final hop,
+  // because redirects are followed (at most one hop) inside fetch-upstream.js.
+  if (response.ok || response.status === 206) {
+    applyForceDownload(headers, { mode: config.FORCE_DOWNLOAD, targetUrl });
+  }
+
+  return new Response(responseBody, {
     status: response.status,
     headers
   });
-
-  if (
-    cache &&
-    cachePolicy.allowCacheApi &&
-    request.method === 'GET' &&
-    finalizedResponse.ok &&
-    finalizedResponse.status === 200
-  ) {
-    const rangeHeader = request.headers.get('Range');
-    const cacheKey = rangeHeader
-      ? new Request(cacheTargetUrl, {
-          method: 'GET',
-          headers: new Headers(
-            [...request.headers.entries()].filter(([key]) => key.toLowerCase() !== 'range')
-          )
-        })
-      : new Request(cacheTargetUrl, { method: 'GET' });
-
-    try {
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(cache.put(cacheKey, finalizedResponse.clone()));
-      } else {
-        cache.put(cacheKey, finalizedResponse.clone()).catch(error => {
-          console.warn('Cache put failed:', error);
-        });
-      }
-
-      if (rangeHeader && finalizedResponse.status === 200) {
-        const rangedResponse = await cache.match(
-          new Request(cacheTargetUrl, {
-            method: 'GET',
-            headers: request.headers
-          })
-        );
-        if (rangedResponse) {
-          monitor.mark('range_cache_hit_after_full_cache');
-          finalizedResponse = rangedResponse;
-        }
-      }
-    } catch (cacheError) {
-      console.warn('Cache put/match failed:', cacheError);
-    }
-  }
-
-  return finalizedResponse;
 }
 
 /**
- * Finalizes the upstream response after cache lookup and fetch execution.
+ * Finalizes the upstream response after the fetch execution.
  * @param {{
- *   cache: Cache | null,
- *   cacheTargetUrl: string,
  *   canUseCache: boolean,
  *   config: import('../config/index.js').ApplicationConfig,
- *   ctx: ExecutionContext,
  *   effectivePath: string,
  *   hasSensitiveHeaders: boolean,
- *   monitor: import('../utils/performance.js').PerformanceMonitor,
  *   platform: string,
  *   request: Request,
  *   requestContext: {
@@ -269,26 +228,22 @@ async function finalizeSuccessfulResponse({
  *   },
  *   response: Response,
  *   responseGeneratedLocally: boolean,
- *   targetUrl?: string,
+ *   targetUrl: string,
  *   url: URL
  * }} options
  * @returns {Promise<Response>} Final response returned to the client.
  */
 export async function finalizeResponse({
-  cache,
-  cacheTargetUrl,
   canUseCache,
   config,
-  ctx,
   effectivePath,
   hasSensitiveHeaders,
-  monitor,
   platform,
   request,
   requestContext,
   response,
   responseGeneratedLocally,
-  targetUrl = cacheTargetUrl,
+  targetUrl,
   url
 }) {
   const errorResponse = await finalizeErrorResponse({
@@ -306,14 +261,10 @@ export async function finalizeResponse({
   }
 
   return await finalizeSuccessfulResponse({
-    cache,
-    cacheTargetUrl,
     canUseCache,
     config,
-    ctx,
     effectivePath,
     hasSensitiveHeaders,
-    monitor,
     platform,
     request,
     requestContext,

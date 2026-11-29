@@ -69,5 +69,5 @@ id = "77323a128086434488090e8de40dd1a3"
 
 # 落地页展示用：AGPL-3.0 要求向使用者提供「对应源码」，指向本分支实际部署的提交。
 [vars]
-SOURCE_URL = "https://github.com/Xi-Cloud-xitong/xget/tree/0dfdf15bd84677cc03980c6624f60ceadf27606a"
+SOURCE_URL = "https://github.com/Xi-Cloud-xitong/xget/tree/f221edab457a717a60c7f7ac37f147bb47a26df8"
 SITE_NAME = "Xget"

@@ -16,6 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import { normalizeForceDownloadMode } from '../utils/force-download.js';
 import { PLATFORMS } from './platform-catalog.js';
 
 /**
@@ -77,6 +78,9 @@ function parsePositiveInteger(value, fallback) {
  * @property {number} MAX_RETRIES - Maximum number of retry attempts for failed requests (default: 3)
  * @property {number} RETRY_DELAY_MS - Delay between retry attempts in milliseconds (default: 1000)
  * @property {number} CACHE_DURATION - Fallback cache duration in seconds for mutable successful responses (default: 300)
+ * @property {'strict' | 'html'} FORCE_DOWNLOAD - Forced download mode: `strict` marks every proxied response as an attachment, `html` only forces HTML documents (default: 'strict')
+ * @property {number} RATE_LIMIT_MAX - Requests allowed per client IP per fixed window (default: 120)
+ * @property {number} RATE_LIMIT_WINDOW_SECONDS - Fixed rate limit window in seconds (default: 60)
  * @property {SecurityConfig} SECURITY - Security-related configurations
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
  * @example
@@ -86,6 +90,9 @@ function parsePositiveInteger(value, fallback) {
  *   MAX_RETRIES: 3,
  *   RETRY_DELAY_MS: 1000,
  *   CACHE_DURATION: 300,
+ *   FORCE_DOWNLOAD: 'strict',
+ *   RATE_LIMIT_MAX: 120,
+ *   RATE_LIMIT_WINDOW_SECONDS: 60,
  *   SECURITY: {
  *     ALLOWED_METHODS: ['GET', 'HEAD'],
  *     ALLOWED_ORIGINS: ['*'],
@@ -116,6 +123,9 @@ function parsePositiveInteger(value, fallback) {
  * - `MAX_RETRIES` - Override max retry attempts (default: 3)
  * - `RETRY_DELAY_MS` - Override retry delay (default: 1000)
  * - `CACHE_DURATION` - Override fallback mutable cache TTL (default: 300 = 5 minutes)
+ * - `FORCE_DOWNLOAD` - `strict` (default) or `html`
+ * - `RATE_LIMIT_MAX` - Requests allowed per IP per window (default: 120)
+ * - `RATE_LIMIT_WINDOW_SECONDS` - Fixed window length in seconds (default: 60)
  * - `ALLOWED_METHODS` - Comma-separated HTTP methods (default: 'GET,HEAD')
  * - `ALLOWED_ORIGINS` - Comma-separated CORS origins (default: '*')
  * - `MAX_PATH_LENGTH` - Override max path length (default: 2048)
@@ -176,6 +186,9 @@ export function createConfig(env = {}) {
     MAX_RETRIES: parsePositiveInteger(env.MAX_RETRIES, 3),
     RETRY_DELAY_MS: parseIntegerAtLeast(env.RETRY_DELAY_MS, 1000, 0),
     CACHE_DURATION: parsePositiveInteger(env.CACHE_DURATION, 300), // 5 minutes
+    FORCE_DOWNLOAD: normalizeForceDownloadMode(env.FORCE_DOWNLOAD),
+    RATE_LIMIT_MAX: parsePositiveInteger(env.RATE_LIMIT_MAX, 120),
+    RATE_LIMIT_WINDOW_SECONDS: parsePositiveInteger(env.RATE_LIMIT_WINDOW_SECONDS, 60),
     SECURITY: {
       ALLOWED_METHODS: allowedMethods.length ? allowedMethods : ['GET', 'HEAD'],
       ALLOWED_ORIGINS: allowedOrigins.length ? allowedOrigins : ['*'],

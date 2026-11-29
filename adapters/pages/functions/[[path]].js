@@ -16,55 +16,79 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+/**
+ * EdgeOne entry point for Xget.
+ *
+ * EdgeOne Makers functions are invoked as `onRequest(context)` and receive the
+ * following properties on `context`:
+ *
+ * - `request`: the standard `Request` object.
+ * - `env`: environment variables plus every bound namespace (KV is exposed here
+ *   under the variable name chosen when the namespace was bound, e.g.
+ *   `env.RATE_LIMIT_KV`).
+ * - `params`: dynamic route parameters (`[[path]]`).
+ * - `waitUntil(promise)`: extends the function lifetime for background work.
+ * - `clientIp`: client address, provided by EdgeOne Cloud Functions.
+ *
+ * This adapter translates that contract into the `(request, env, ctx)` shape the
+ * shared Xget handler expects. Nothing is probed at runtime: EdgeOne is the only
+ * target platform of this build.
+ */
+
 import { handleRequest } from '../../../src/app/handle-request.js';
 
 /**
- * @typedef {{
- *   request: Request,
- *   env: Record<string, unknown>,
- *   params: object,
- *   waitUntil: (promise: Promise<unknown>) => void,
- *   next: () => Promise<Response>,
- *   data: object
- * }} PagesFunctionContext
+ * EdgeOne function context.
+ * @typedef {object} EdgeOneFunctionContext
+ * @property {Request} request Incoming request.
+ * @property {Record<string, unknown>} [env] Environment variables and bound namespaces.
+ * @property {Record<string, string>} [params] Dynamic route parameters.
+ * @property {(promise: Promise<unknown>) => void} [waitUntil] Background task hook.
+ * @property {string} [clientIp] Client IP reported by EdgeOne.
+ * @property {string} [uuid] `EO-LOG-UUID` of the request.
  */
 
 /**
- * Pages Function handler for all routes.
+ * EdgeOne catch-all handler.
  *
- * This catch-all route handler processes all incoming requests to the Xget
- * acceleration engine. It delegates request processing to the main handleRequest
- * function from the Workers code, maintaining full compatibility with the
- * existing implementation.
- *
- * The [[path]] syntax in the filename creates a catch-all route that matches
- * any path, allowing this single function to handle all requests to the Pages
- * application.
- * @param {PagesFunctionContext} context - Pages Function context
- * @returns {Promise<Response>} The HTTP response to return to the client
- * @example
- * // This is called automatically by Pages
- * // Runtime invokes: onRequest(context)
- * // Returns: Response with package data
- * @example
- * // Environment variables usage
- * // wrangler.toml: [vars] TIMEOUT_SECONDS = "60"
- * // context.env contains: { TIMEOUT_SECONDS: "60" }
- * // handleRequest uses createConfig(env) to override defaults
+ * The `[[path]]` filename makes this single function the route for every
+ * request, so all Xget routing (platform prefixes, generic targets, landing
+ * page, rate limiting) happens inside `handleRequest`.
+ * @param {EdgeOneFunctionContext} context EdgeOne function context.
+ * @returns {Promise<Response>} Response returned to the client.
  */
 export async function onRequest(context) {
-  // Extract request, env, and create an execution context compatible with Workers
   const { request, env, waitUntil } = context;
 
-  // Create a minimal ExecutionContext-like object for compatibility
   const ctx = {
-    waitUntil,
-    passThroughOnException: () => {
-      // Pages doesn't support passThroughOnException, so this is a no-op
-      console.warn('passThroughOnException is not supported in Pages Functions');
+    // EdgeOne Cloud Functions expose the client address directly; the edge
+    // runtime does not, and the rate limiter then falls back to `EO-Connecting-IP`.
+    clientIp: typeof context.clientIp === 'string' ? context.clientIp : undefined,
+
+    // EdgeOne has no `passThroughOnException`; responses are always produced by
+    // the handler, so this stays a no-op.
+    passThroughOnException() {},
+
+    /**
+     * Keeps background work alive after the response is sent.
+     *
+     * `waitUntil` is optional on EdgeOne, so the promise is still settled (and
+     * its rejection logged) when the runtime does not provide the hook.
+     * @param {Promise<unknown>} promise Background task.
+     */
+    waitUntil(promise) {
+      if (typeof waitUntil === 'function') {
+        waitUntil(promise);
+        return;
+      }
+
+      Promise.resolve(promise).catch(error => {
+        console.warn('Background task failed:', error);
+      });
     }
   };
 
-  // Delegate to the main request handler
-  return handleRequest(request, env, ctx);
+  return await handleRequest(request, env ?? {}, ctx);
 }
+
+export default onRequest;

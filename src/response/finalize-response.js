@@ -22,6 +22,7 @@ import {
   shouldRewriteTextResponse
 } from '../utils/rewrite.js';
 import { resolveCachePolicy, resolveResponseCachePolicy } from '../upstream/cache-policy.js';
+import { applyForceDownload } from '../utils/force-download.js';
 import { addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 
 /**
@@ -194,6 +195,11 @@ async function finalizeSuccessfulResponse({
     }
 
     addSecurityHeaders(headers);
+
+    // Content type is judged on the final upstream response (redirects are
+    // followed before this point), so a 302 into a login or consent page is
+    // classified by the document that is actually delivered.
+    applyForceDownload(headers, targetUrl, config.FORCE_DOWNLOAD);
   }
 
   let finalizedResponse = new Response(responseBody, {

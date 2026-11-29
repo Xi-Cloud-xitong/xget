@@ -11,7 +11,11 @@
 import { handleDockerAuth } from '../protocols/docker.js';
 import { finalizeResponse } from '../response/finalize-response.js';
 import {
-  createHomepageRedirect,
+  GENERIC_TARGET_PLATFORM,
+  resolveGenericFallback
+} from '../routing/generic-target.js';
+import {
+  createHomepage,
   normalizeEffectivePath,
   resolveTarget
 } from '../routing/resolve-target.js';
@@ -19,6 +23,7 @@ import { getDefaultCache, tryReadCachedResponse } from '../upstream/cache.js';
 import { resolveCachePolicy } from '../upstream/cache-policy.js';
 import { fetchUpstreamResponse } from '../upstream/fetch-upstream.js';
 import { PerformanceMonitor, addPerformanceHeaders } from '../utils/performance.js';
+import { applyRateLimitHeaders, checkRateLimit } from '../utils/ratelimit.js';
 import { addCorsHeaders, addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 import { getAllowedMethods, isProtocolRequest, validateRequest } from '../utils/validation.js';
 import { createRequestContext } from './request-context.js';
@@ -36,8 +41,24 @@ export async function handleRequest(request, env, ctx) {
   const requestContext = createRequestContext(request, env);
   const { config, isCorsPreflight, isDocker, url } = requestContext;
 
+  // EdgeOne counts requests per client IP before any upstream work is done.
+  // `checkRateLimit` never throws: a missing or broken KV binding degrades to
+  // the in-process store and reports the store used in the response headers.
+  const rateLimit = await checkRateLimit({
+    config,
+    ctx,
+    env: requestContext.env,
+    request
+  });
+
   try {
-    if (isCorsPreflight) {
+    if (rateLimit.exceeded) {
+      response = createErrorResponse(
+        `Too many requests, retry after ${rateLimit.retryAfter} seconds`,
+        429,
+        true
+      );
+    } else if (isCorsPreflight) {
       const requestedMethod = request.headers.get('Access-Control-Request-Method') || '';
       const allowedMethods = getAllowedMethods(
         new Request(request.url, { method: requestedMethod || 'GET' }),
@@ -69,9 +90,9 @@ export async function handleRequest(request, env, ctx) {
       addSecurityHeaders(headers);
       response = new Response('{}', { status: 200, headers });
     }
-    // Redirect root path or invalid platforms to GitHub repository
+    // Serve the landing page for the root path
     else if (url.pathname === '/' || url.pathname === '') {
-      response = createHomepageRedirect();
+      response = createHomepage(requestContext.env, url);
     } else {
       const validation = validateRequest(request, url, config, requestContext);
       if (!validation.valid) {
@@ -100,12 +121,17 @@ export async function handleRequest(request, env, ctx) {
             response = await handleDockerAuth(request, url, config);
           } else {
             const resolvedTarget = resolveTarget(url, effectivePath, config.PLATFORMS);
+            // Known platform prefixes win; everything else falls back to the
+            // generic `/{scheme}/{host}/{path}` form on EdgeOne.
+            const target = 'response' in resolvedTarget
+              ? resolveGenericFallback(request.url, resolvedTarget.response)
+              : resolvedTarget;
 
-            if ('response' in resolvedTarget) {
-              const { response: targetResponse } = resolvedTarget;
+            if ('response' in target) {
+              const { response: targetResponse } = target;
               response = targetResponse;
             } else {
-              const { cacheTargetUrl, platform, targetUrl } = resolvedTarget;
+              const { cacheTargetUrl, platform, targetUrl } = target;
               const authorization = request.headers.get('Authorization');
               const hasSensitiveHeaders = Boolean(
                 authorization ||
@@ -147,6 +173,7 @@ export async function handleRequest(request, env, ctx) {
                   canUseCache,
                   config,
                   effectivePath,
+                  isGenericTarget: platform === GENERIC_TARGET_PLATFORM,
                   monitor,
                   platform,
                   request,
@@ -194,7 +221,14 @@ export async function handleRequest(request, env, ctx) {
     });
   })();
 
-  return isProtocolRequest(requestContext)
-    ? responseWithCors
-    : addPerformanceHeaders(responseWithCors, monitor);
+  // The landing page owns its own headers (it needs a CSP that allows its inline
+  // stylesheet), so the shared performance/security header pass is skipped.
+  const isLandingPage = url.pathname === '/' || url.pathname === '';
+
+  const finalResponse =
+    isProtocolRequest(requestContext) || isLandingPage
+      ? responseWithCors
+      : addPerformanceHeaders(responseWithCors, monitor);
+
+  return applyRateLimitHeaders(finalResponse, rateLimit);
 }

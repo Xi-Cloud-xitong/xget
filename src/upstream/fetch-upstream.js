@@ -25,6 +25,7 @@ import {
   responseUnauthorized
 } from '../protocols/docker.js';
 import { configureGitHeaders } from '../protocols/git.js';
+import { GENERIC_REJECTION_HEADER, followGenericRedirects } from '../routing/generic-target.js';
 import { configureHuggingFaceHeaders } from '../protocols/huggingface.js';
 import { createErrorResponse } from '../utils/security.js';
 
@@ -179,8 +180,13 @@ async function followDockerRedirectIfNeeded(response, targetUrl, finalFetchOptio
 
 /**
  * Executes the upstream fetch, including HEAD fallback probing and Docker redirect handling.
+ *
+ * Generic targets are fetched with `redirect: 'manual'` on EdgeOne so that every
+ * hop of the redirect chain is validated against the private-network rules
+ * before it is followed.
  * @param {{
  *   fetchOptions: RequestInit,
+ *   isGenericTarget?: boolean,
  *   request: Request,
  *   requestContext: {
  *     isDocker: boolean
@@ -190,25 +196,51 @@ async function followDockerRedirectIfNeeded(response, targetUrl, finalFetchOptio
  * }} options
  * @returns {Promise<Response>} Upstream response.
  */
-async function executeFetch({ fetchOptions, request, requestContext, requestHeaders, targetUrl }) {
+async function executeFetch({
+  fetchOptions,
+  isGenericTarget = false,
+  request,
+  requestContext,
+  requestHeaders,
+  targetUrl
+}) {
   const finalFetchOptions = /** @type {RequestInit} */ ({
     ...fetchOptions,
     signal: /** @type {AbortSignal} */ (fetchOptions.signal)
   });
 
-  if (requestContext.isDocker) {
+  if (requestContext.isDocker || isGenericTarget) {
     finalFetchOptions.redirect = 'manual';
   }
 
+  /**
+   * Fetches a URL and, for generic targets, follows and validates redirects.
+   * @param {string} url Upstream URL.
+   * @param {RequestInit} options Fetch options.
+   * @returns {Promise<Response>} Final upstream response.
+   */
+  const fetchOnce = async (url, options) => {
+    const fetchedResponse = await fetch(url, options);
+    if (!isGenericTarget) {
+      return fetchedResponse;
+    }
+
+    return await followGenericRedirects({
+      fetchOptions: options,
+      response: fetchedResponse,
+      targetUrl: url
+    });
+  };
+
   let response;
   if (request.method === 'HEAD') {
-    response = await fetch(targetUrl, finalFetchOptions);
+    response = await fetchOnce(targetUrl, finalFetchOptions);
 
     if (response.ok && !response.headers.get('Content-Length')) {
       const rangeHeaders = new Headers(requestHeaders);
       rangeHeaders.set('Range', 'bytes=0-0');
 
-      const rangeResponse = await fetch(targetUrl, {
+      const rangeResponse = await fetchOnce(targetUrl, {
         ...finalFetchOptions,
         method: 'GET',
         headers: rangeHeaders
@@ -239,7 +271,7 @@ async function executeFetch({ fetchOptions, request, requestContext, requestHead
       }
     }
   } else {
-    response = await fetch(targetUrl, finalFetchOptions);
+    response = await fetchOnce(targetUrl, finalFetchOptions);
   }
 
   if (requestContext.isDocker) {
@@ -322,6 +354,7 @@ async function retryDockerWithAnonymousToken({
  *   canUseCache: boolean,
  *   config: import('../config/index.js').ApplicationConfig,
  *   effectivePath: string,
+ *   isGenericTarget?: boolean,
  *   monitor: import('../utils/performance.js').PerformanceMonitor,
  *   platform: string,
  *   request: Request,
@@ -344,6 +377,7 @@ export async function fetchUpstreamResponse({
   canUseCache,
   config,
   effectivePath,
+  isGenericTarget = false,
   monitor,
   platform,
   request,
@@ -378,11 +412,28 @@ export async function fetchUpstreamResponse({
       fetchOptions.signal = controller.signal;
       response = await executeFetch({
         fetchOptions,
+        isGenericTarget,
         request,
         requestContext,
         requestHeaders,
         targetUrl
       });
+
+      if (response.headers.has(GENERIC_REJECTION_HEADER)) {
+        // A redirect hop was refused by the generic target validator: hand the
+        // rejection to the client untouched instead of wrapping it as an
+        // upstream error.
+        const headers = new Headers(response.headers);
+        headers.delete(GENERIC_REJECTION_HEADER);
+        response = new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers
+        });
+        responseGeneratedLocally = true;
+        monitor.mark('generic_redirect_blocked');
+        break;
+      }
 
       if (response.ok || response.status === 206) {
         monitor.mark('success');

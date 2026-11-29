@@ -3,7 +3,7 @@ name = "xget"
 main = "src/index.js"
 compatibility_date = "2024-10-22"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = false
+workers_dev = true
 
 [placement]
 mode = "smart"
@@ -34,6 +34,12 @@ head_sampling_rate = 1
 # 响应头会标成 X-RateLimit-Store: memory。
 # KV 是最终一致存储，计数为近似值，详见 src/utils/ratelimit.js 顶部说明。
 # ---------------------------------------------------------------------------
-# [[kv_namespaces]]
-# binding = "RATE_LIMIT_KV"
-# id = "<NAMESPACE_ID>"
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "77323a128086434488090e8de40dd1a3"
+
+# 落地页展示用：AGPL-3.0 要求向使用者提供「对应源码」，
+# 这里指向本分支实际部署的那次提交。
+[vars]
+SOURCE_URL = "https://github.com/Xi-Cloud-xitong/xget/tree/0dfdf15bd84677cc03980c6624f60ceadf27606a"
+SITE_NAME = "Xget"

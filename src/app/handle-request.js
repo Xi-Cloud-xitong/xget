@@ -16,6 +16,7 @@ import {
 } from '../routing/generic-target.js';
 import {
   createHomepage,
+  DEFAULT_SOURCE_URL,
   normalizeEffectivePath,
   resolveTarget
 } from '../routing/resolve-target.js';
@@ -57,7 +58,9 @@ export async function handleRequest(request, env, ctx) {
   if (landingPath === '/source' || landingPath === '/upstream') {
     const target =
       landingPath === '/source'
-        ? String(requestContext.env && requestContext.env.SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
+        ? (requestContext.config && requestContext.config.SOURCE_URL) ||
+          DEFAULT_SOURCE_URL ||
+          'https://github.com/Xi-Cloud-xitong/xget'
         : 'https://github.com/xixu-me/Xget';
     const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';
     const headers = new Headers({ Location: location });

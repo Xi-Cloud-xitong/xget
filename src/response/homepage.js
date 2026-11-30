@@ -103,7 +103,6 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl, today }) {
   const safeSourceUrl = escapeHtml(sourceUrl);
   const safeOrigin = escapeHtml(origin);
   const genericExample = `${safeOrigin}/https://github.com/user/repo/archive/main.zip`;
-  const prefixExample = `${safeOrigin}/gh/user/repo/archive/main.zip`;
 
   // Today's overview: data comes from the caller (handle-request passes the
   // in-window sample through); no KV read happens inside this module.
@@ -179,13 +178,10 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl, today }) {
 
   <p>把上游地址拼在本域名之后即可通过边缘节点加速下载：</p>
   <pre>${genericExample}</pre>
-  <p>等价的平台前缀写法（已知平台走专用协议逻辑）：</p>
-  <pre>${prefixExample}</pre>
 
   <h2>用法</h2>
   <ul>
-    <li><code>/{scheme}/{host}/{path}</code> —— 通用模式，例如 <code>/https://github.com/user/repo/archive/main.zip</code></li>
-    <li><code>/gh/</code>、<code>/npm/</code>、<code>/hf/</code>、<code>/pypi/</code>、<code>/cr/docker/</code> 等已知前缀优先匹配</li>
+    <li><code>/{scheme}/{host}/{path}</code> —— 例如 <code>/https://github.com/user/repo/archive/main.zip</code></li>
     <li>响应一律以附件形式下载（HTML 会被改写为二进制流，避免把登录页当成文件保存）</li>
     <li>每 IP 默认 120 请求 / 60 秒，超限返回 <code>429</code></li>
   </ul>

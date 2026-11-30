@@ -24,6 +24,12 @@ import { resolveCachePolicy } from '../upstream/cache-policy.js';
 import { fetchUpstreamResponse } from '../upstream/fetch-upstream.js';
 import { PerformanceMonitor, addPerformanceHeaders } from '../utils/performance.js';
 import { applyRateLimitHeaders, checkRateLimit } from '../utils/ratelimit.js';
+import {
+  addStreamedBytes,
+  buildTodayOverview,
+  handleStatsRequest,
+  recordRequestStats
+} from '../utils/stats.js';
 import { addCorsHeaders, addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 import { getAllowedMethods, isProtocolRequest, validateRequest } from '../utils/validation.js';
 import { createRequestContext } from './request-context.js';
@@ -40,6 +46,15 @@ export async function handleRequest(request, env, ctx) {
   const monitor = new PerformanceMonitor();
   const requestContext = createRequestContext(request, env);
   const { config, isCorsPreflight, isDocker, url } = requestContext;
+
+  // `/stats` is a read-only observability endpoint: it must not be counted in
+  // the statistics and must not consume rate limit quota (looking at the
+  // stats must not burn the budget), so it is answered before the limiter
+  // runs. `?reset=1` is reserved and answers 405.
+  const statsResponse = await handleStatsRequest({ env: requestContext.env, request });
+  if (statsResponse) {
+    return statsResponse;
+  }
 
   // EdgeOne counts requests per client IP before any upstream work is done.
   // `checkRateLimit` never throws: a missing or broken KV binding degrades to
@@ -90,9 +105,13 @@ export async function handleRequest(request, env, ctx) {
       addSecurityHeaders(headers);
       response = new Response('{}', { status: 200, headers });
     }
-    // Serve the landing page for the root path
+    // Serve the landing page for the root path. The landing page request
+    // counts in statistics (request only, bytes ignored, spec §3) and is
+    // included in the rendered "today" overview, which reads the in-process
+    // mirror after the synchronous record - zero KV reads.
     else if (url.pathname === '/' || url.pathname === '') {
-      response = createHomepage(requestContext.env, url);
+      recordRequestStats({ bytes: null, ctx, env: requestContext.env });
+      response = createHomepage(requestContext.env, url, buildTodayOverview(requestContext.env));
     } else {
       const validation = validateRequest(request, url, config, requestContext);
       if (!validation.valid) {
@@ -229,10 +248,92 @@ export async function handleRequest(request, env, ctx) {
   // stylesheet), so the shared performance/security header pass is skipped.
   const isLandingPage = url.pathname === '/' || url.pathname === '';
 
+  // Statistics cover proxy traffic only: landing page hits count as requests
+  // (bytes ignored, spec §3), 404/403 short-circuits outside the landing page
+  // (SSRF interception, rate limit 429) and OPTIONS preflights are not counted.
+  // The writes never block the response (waitUntil) and stay within the
+  // per-request KV budget (see `src/utils/stats.js`).
+  const isCountedProxyRequest =
+    !isCorsPreflight && !isLandingPage && response.status < 400;
+  /** @type {Response | null} */
+  let countedBodyResponse = null;
+  if (isLandingPage) {
+    // Landing page already counted at the routing branch (with the current
+    // request included in the rendered overview).
+  } else if (isCountedProxyRequest) {
+    // Counted proxy requests use Content-Length when present; otherwise the
+    // streamed byte count is attached once the body finished streaming, and
+    // HEAD requests count requests only.
+    const bytes =
+      request.method === 'HEAD' ? null : resolveCountedBytes(responseWithCors);
+    recordRequestStats({ bytes, ctx, env: requestContext.env });
+
+    if (bytes === null && responseWithCors.body && request.method !== 'HEAD') {
+      countedBodyResponse = attachStreamedByteCounting(responseWithCors, ctx, requestContext.env);
+    }
+  }
+
   const finalResponse =
     isProtocolRequest(requestContext) || isLandingPage
-      ? responseWithCors
-      : addPerformanceHeaders(responseWithCors, monitor);
+      ? countedBodyResponse || responseWithCors
+      : addPerformanceHeaders(countedBodyResponse || responseWithCors, monitor);
 
   return applyRateLimitHeaders(finalResponse, rateLimit);
 }
+
+/**
+ * Counts the bytes of a streaming response body and records the total for
+ * statistics once the stream completes. Errors degrade silently: statistics
+ * must never break proxying.
+ * @param {Response} response Final response.
+ * @param {{ waitUntil?: (promise: Promise<unknown>) => void }} ctx Execution context.
+ * @param {Record<string, unknown>} env Environment variables.
+ * @returns {Response | null} Rewrapped response with the counted body, or null when counting is unavailable.
+ */
+function attachStreamedByteCounting(response, ctx, env) {
+  let counted = 0;
+  /** @type {TransformStream<Uint8Array, Uint8Array>} */
+  let counter;
+
+  try {
+    counter = new TransformStream({
+      transform(chunk, controller) {
+        counted += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      flush() {
+        addStreamedBytes({ bytes: counted, ctx, env });
+      }
+    });
+  } catch (error) {
+    console.warn('Stream byte counting unavailable:', error);
+    return null;
+  }
+
+  return new Response(response.body.pipeThrough(counter), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  });
+}
+
+/**
+ * Resolves the byte count attributed to a proxied response (spec §3).
+ *
+ * `Content-Length` wins when present; `null` means the streamed byte count
+ * will be attached once the body finishes streaming.
+ * @param {Response} response Final response.
+ * @returns {number | null} Byte count, or null when unknown until streamed.
+ */
+function resolveCountedBytes(response) {
+  const contentLength = response.headers.get('Content-Length');
+  if (contentLength) {
+    const parsed = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+
+  return null;
+}
+

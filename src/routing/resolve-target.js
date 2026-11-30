@@ -20,6 +20,7 @@ import { SORTED_PLATFORMS } from './platform-index.js';
 import { transformPath } from './platform-transformers.js';
 import { normalizeRegistryApiPath } from '../protocols/docker.js';
 import { shouldVaryCacheByOrigin } from '../upstream/cache-policy.js';
+import { renderTodayOverview } from '../utils/stats.js';
 import { addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 
 export const HOME_PAGE_URL = 'https://github.com/xixu-me/Xget';
@@ -74,11 +75,14 @@ function readEnvString(value) {
  * EdgeOne serves this page instead of redirecting to GitHub. The page is fully
  * self-contained (inline CSS only, no external fonts, scripts or images) and
  * states the AGPL-3.0 license together with the links the license requires.
+ * The "today" overview is passed in by the caller (`today`): the homepage
+ * renderer itself never touches KV or any storage.
  * @param {Record<string, unknown>} [env] EdgeOne environment variables.
  * @param {URL} [url] Request URL used to render the usage example.
+ * @param {{ bytes: number | null, persistent: boolean, requests: number | null } | null} [today] Pre-fetched today overview.
  * @returns {Response} HTML landing page response.
  */
-export function createHomepage(env = {}, url) {
+export function createHomepage(env = {}, url, today = null) {
   const configuredSourceUrl = readEnvString(env.SOURCE_URL);
   const siteName = readEnvString(env.SITE_NAME) || DEFAULT_SITE_NAME;
   const sourceUrl = configuredSourceUrl || DEFAULT_SOURCE_URL;
@@ -120,6 +124,7 @@ export function createHomepage(env = {}, url) {
   <code>/hf/</code> are accelerated with platform-specific rules; any other
   absolute URL can be proxied through the generic
   <code>/{scheme}/{host}/{path}</code> form.</p>
+  ${renderTodayOverview(today)}
 
   <h2>Source code</h2>
   <ul>

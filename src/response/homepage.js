@@ -195,8 +195,8 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl, today }) {
   <h2>源码与许可</h2>
   <p>本实例为 <strong>${LICENSE_NAME}</strong> 许可的修改版本，源码可通过以下链接获取：</p>
   <ul>
-    <li>本实例源码（改版）：<a href="${safeSourceUrl}" rel="noopener noreferrer nofollow">${safeSourceUrl}</a></li>
-    <li>原项目：<a href="${escapeHtml(PROJECT_HOMEPAGE_URL)}" rel="noopener noreferrer nofollow">${escapeHtml(PROJECT_HOMEPAGE_URL)}</a></li>
+    <li>此实例（修改版）：<a href="/source" rel="noopener noreferrer nofollow">源码</a> <code>${safeSourceUrl}</code></li>
+    <li>原始项目：<a href="/upstream" rel="noopener noreferrer nofollow">Xget by Xi Xu</a> <code>${escapeHtml(PROJECT_HOMEPAGE_URL)}</code></li>
   </ul>
   <p>依据 ${LICENSE_NAME} 第 13 条，通过网络使用本服务的使用者有权获取对应的完整源码，获取方式即上述链接。</p>
 

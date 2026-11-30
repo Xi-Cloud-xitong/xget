@@ -298,6 +298,19 @@ export async function handleRequest(request, env, ctx = null) {
     // /stats is a read-only observability endpoint: it must not consume the
     // caller's rate limit budget and must not be counted, so it short-circuits
     // before the limiter runs (0 EdgeKV calls from the limiter, 5 gets total).
+    // 落地页链接的隐式 302：不把 GitHub URL 直接写进页面 HTML。
+    // /source → 本实例源码（AGPL 对应源码），/upstream → 原项目。
+    if (url.pathname === '/source' || url.pathname === '/upstream') {
+      const target =
+        url.pathname === '/source'
+          ? String(env && env.SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
+          : 'https://github.com/xixu-me/Xget';
+      const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';
+      const headers = new Headers({ Location: location });
+      addSecurityHeaders(headers);
+      return finalize(request, config, new Response(null, { status: 302, headers }), monitor, requestContext, false);
+    }
+
     if (url.pathname === '/stats' || url.pathname === '/stats/') {
       if (url.searchParams.get('reset') === '1') {
         response = createErrorResponse('Method not allowed', 405);

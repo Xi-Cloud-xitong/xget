@@ -51,6 +51,20 @@ export async function handleRequest(request, env, ctx) {
   // the statistics and must not consume rate limit quota (looking at the
   // stats must not burn the budget), so it is answered before the limiter
   // runs. `?reset=1` is reserved and answers 405.
+  // 落地页链接的隐式 302：不把 GitHub URL 直接写进页面 HTML。
+  // /source → 本实例源码（AGPL 对应源码），/upstream → 原项目。
+  const landingPath = new URL(request.url).pathname;
+  if (landingPath === '/source' || landingPath === '/upstream') {
+    const target =
+      landingPath === '/source'
+        ? String(requestContext.env && requestContext.env.SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
+        : 'https://github.com/xixu-me/Xget';
+    const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';
+    const headers = new Headers({ Location: location });
+    addSecurityHeaders(headers);
+    return new Response(null, { status: 302, headers });
+  }
+
   const statsResponse = await handleStatsRequest({ env: requestContext.env, request });
   if (statsResponse) {
     return statsResponse;

@@ -25,14 +25,32 @@
  *   该值由 `LANDING_PAGE_CONTENT_SECURITY_POLICY` 导出并在响应收尾时使用。
  */
 
-import { CONFIG } from '../config/index.js'
+import { CONFIG } from '../config/index.js';
 
 /** 原项目地址（上游 xixu-me/Xget）。 */
-export const UPSTREAM_PROJECT_URL = 'https://github.com/xixu-me/Xget'
+export const UPSTREAM_PROJECT_URL = 'https://github.com/xixu-me/Xget';
 
 /** 落地页专用的 CSP：只放开内联样式，其余一律禁止。 */
 export const LANDING_PAGE_CONTENT_SECURITY_POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/**
+ * 字节数转人读格式（落地页"今日概览"用）。
+ * @param {number} bytes 字节数。
+ * @returns {string} 形如 `1.2 GB` 的字符串。
+ */
+function formatBytes(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let value = bytes;
+  let unit = 0;
+
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+}
 
 /**
  * 转义 HTML 特殊字符，避免 env 注入的内容破坏页面结构。
@@ -45,25 +63,34 @@ function escapeHtml(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+    .replace(/'/g, '&#39;');
 }
 
 /**
  * 渲染落地页 HTML。
  * @param {{
  *   config?: import('../config/index.js').ApplicationConfig,
- *   origin?: string
+ *   origin?: string,
+ *   overview?: { bytes?: number | null, requests?: number | null }
  * }} [options]
  * @returns {string} 完整的 HTML 文档。
  */
-export function renderLandingPage({ config, origin = '' } = {}) {
-  const site = config && config.SITE ? config.SITE : CONFIG.SITE
-  const siteName = escapeHtml(site.NAME)
-  const sourceUrl = escapeHtml(site.SOURCE_URL)
-  const upstreamUrl = escapeHtml(UPSTREAM_PROJECT_URL)
-  const baseUrl = escapeHtml(origin || 'https://your-domain.example')
-  const genericExample = `${baseUrl}/https://github.com/user/repo/archive/main.zip`
-  const prefixExample = `${baseUrl}/gh/user/repo/archive/main.zip`
+export function renderLandingPage({ config, origin = '', overview } = {}) {
+  const site = config && config.SITE ? config.SITE : CONFIG.SITE;
+  const siteName = escapeHtml(site.NAME);
+  const sourceUrl = escapeHtml(site.SOURCE_URL);
+  const upstreamUrl = escapeHtml(UPSTREAM_PROJECT_URL);
+  const baseUrl = escapeHtml(origin || 'https://your-domain.example');
+  const genericExample = `${baseUrl}/https://github.com/user/repo/archive/main.zip`;
+  const prefixExample = `${baseUrl}/gh/user/repo/archive/main.zip`;
+  const todayRequests =
+    overview && typeof overview.requests === 'number'
+      ? overview.requests.toLocaleString('en-US')
+      : '—';
+  const todayBytes =
+    overview && typeof overview.bytes === 'number' && overview.bytes > 0
+      ? formatBytes(overview.bytes)
+      : '—';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -150,6 +177,16 @@ footer { margin-top: 2.5rem; color: #57606a; font-size: 0.85rem; }
     </ul>
   </div>
 
+  <h2>Today</h2>
+  <div class="card">
+    <ul>
+      <li>Requests today: <strong>${escapeHtml(todayRequests)}</strong></li>
+      <li>Bandwidth today: <strong>${escapeHtml(todayBytes)}</strong></li>
+      <li>Full metrics: <a href="/stats"><code>/stats</code></a> (JSON, excludes this page's
+        own traffic)</li>
+    </ul>
+  </div>
+
   <h2>License</h2>
   <div class="card">
     <p>${siteName} is licensed under the <strong>GNU Affero General Public License v3.0</strong>
@@ -165,32 +202,27 @@ footer { margin-top: 2.5rem; color: #57606a; font-size: 0.85rem; }
   </footer>
 </main>
 </body>
-</html>`
+</html>`;
 }
 
 /**
  * 构造落地页响应。
  * @param {{
  *   config?: import('../config/index.js').ApplicationConfig,
+ *   overview?: { bytes?: number | null, requests?: number | null },
  *   request?: Request
  * }} [options]
  * @returns {Response} HTML landing page response.
  */
-export function createLandingPageResponse({ config, request } = {}) {
-  let origin = ''
-
-  try {
-    origin = request ? new URL(request.url).origin : ''
-  } catch {
-    origin = ''
-  }
+export function createLandingPageResponse({ config, overview, request } = {}) {
+  const origin = request ? new URL(request.url).origin : '';
 
   const headers = new Headers({
     'Cache-Control': 'public, max-age=60',
     'Content-Security-Policy': LANDING_PAGE_CONTENT_SECURITY_POLICY,
     'Content-Type': 'text/html; charset=utf-8',
     'X-Content-Type-Options': 'nosniff'
-  })
+  });
 
-  return new Response(renderLandingPage({ config, origin }), { status: 200, headers })
+  return new Response(renderLandingPage({ config, origin, overview }), { status: 200, headers });
 }

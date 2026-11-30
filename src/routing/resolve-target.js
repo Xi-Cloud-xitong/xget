@@ -35,6 +35,7 @@ export const HOME_PAGE_URL = UPSTREAM_PROJECT_URL;
  * （服务名、本实例源码、原项目、AGPL-3.0 声明、用法示例）。
  * @param {{
  *   config?: import('../config/index.js').ApplicationConfig,
+ *   overview?: { bytes?: number | null, requests?: number | null },
  *   request?: Request
  * }} [options]
  * @returns {Response} HTML landing page response.

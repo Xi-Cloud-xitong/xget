@@ -22,6 +22,12 @@ import { resolveCachePolicy } from '../upstream/cache-policy.js';
 import { fetchUpstreamResponse } from '../upstream/fetch-upstream.js';
 import { PerformanceMonitor, addPerformanceHeaders } from '../utils/performance.js';
 import { applyRateLimitHeaders, enforceRateLimit } from '../utils/ratelimit.js';
+import {
+  createStatsRecorder,
+  handleStatsRequest,
+  readTodayOverview,
+  recordResponseStats
+} from '../utils/stats.js';
 import { addCorsHeaders, addSecurityHeaders, createErrorResponse } from '../utils/security.js';
 import { getAllowedMethods, isProtocolRequest, validateRequest } from '../utils/validation.js';
 import { createRequestContext } from './request-context.js';
@@ -37,6 +43,14 @@ export async function handleRequest(request, env, ctx) {
   let response;
   let rateLimitState = null;
   let isLandingPage = false;
+  // /stats 不计入统计、不消耗限流额度（否则看一眼统计就把额度烧了），最前面短路。
+  if (new URL(request.url).pathname === '/stats') {
+    return handleStatsRequest(env, request);
+  }
+
+  // 统计记录器：有 KV 时写 KV（waitUntil 异步），无 KV 时内存降级。
+  const statsRecorder = createStatsRecorder({ ctx, env });
+  let countStats = true;
   const monitor = new PerformanceMonitor();
   const requestContext = createRequestContext(request, env);
   const { config, isCorsPreflight, isDocker, url } = requestContext;
@@ -47,8 +61,12 @@ export async function handleRequest(request, env, ctx) {
     rateLimitState = rateLimit.state;
 
     if (rateLimit.response) {
-      response = rateLimit.response;
+      ({ response } = rateLimit);
+      // 403/429 短路响应不计入统计。
+      countStats = false;
     } else if (isCorsPreflight) {
+      // OPTIONS 预检不计入统计。
+      countStats = false;
       const requestedMethod = request.headers.get('Access-Control-Request-Method') || '';
       const allowedMethods = getAllowedMethods(
         new Request(request.url, { method: requestedMethod || 'GET' }),
@@ -83,7 +101,9 @@ export async function handleRequest(request, env, ctx) {
     // Root path serves the HTML landing page (no redirect)
     else if (url.pathname === '/' || url.pathname === '') {
       isLandingPage = true;
-      response = createHomepageResponse({ config, request });
+      // 落地页计入请求数（字节忽略），概览数据由这里读好传给 homepage。
+      const overview = await readTodayOverview(env);
+      response = createHomepageResponse({ config, overview, request });
     } else {
       const validation = validateRequest(request, url, config, requestContext);
       if (!validation.valid) {
@@ -120,7 +140,8 @@ export async function handleRequest(request, env, ctx) {
 
             if ('homepage' in resolvedTarget) {
               isLandingPage = true;
-              response = createHomepageResponse({ config, request });
+              const overview = await readTodayOverview(env);
+              response = createHomepageResponse({ config, overview, request });
             } else if ('response' in resolvedTarget) {
               const { response: targetResponse } = resolvedTarget;
               response = targetResponse;
@@ -204,6 +225,16 @@ export async function handleRequest(request, env, ctx) {
 
   // Ensure performance headers are added to the final response
   monitor.mark('complete');
+
+  // 统计：计代理请求（含落地页请求数、字节忽略）；
+  // 403/429 短路、OPTIONS 预检已在上面把 countStats 置为 false，不计入。
+  // 字节口径在 recordResponseStats 内处理（有 CL 用 CL，无 CL 流式实测）。
+  const statsResponse = countStats
+    ? isLandingPage
+      ? (statsRecorder.record({ bytes: null, isLanding: true }), response)
+      : recordResponseStats(statsRecorder, response, { isHead: request.method === 'HEAD' })
+    : response;
+  response = statsResponse;
 
   const responseWithCors = (() => {
     const headers = addCorsHeaders(new Headers(response.headers), request, config);

@@ -51,7 +51,7 @@ export async function handleRequest(request, env, ctx) {
     const { SOURCE_URL, SITE_URL } = env;
     const target =
       landingPath === '/source'
-        ? String(SOURCE_URL || 'https://github.com/Xi-Cloud-xitong/xget')
+        ? String(SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
         : 'https://github.com/xixu-me/Xget';
     // 带 base 的相对跳转（防止 target 被配置成相对路径时 302 到本站造成环）
     const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';

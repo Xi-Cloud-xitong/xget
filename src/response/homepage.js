@@ -78,16 +78,43 @@ function escapeHtml(value) {
 }
 
 /**
+ * Formats a byte count for human readers (KiB/MiB/GiB/TiB).
+ * @param {number} bytes Byte count.
+ * @returns {string} Formatted size.
+ */
+function formatBytes(bytes) {
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(2)} ${units[unit]}`;
+}
+
+/**
  * Builds the landing page HTML.
- * @param {{ origin: string, siteName: string, sourceUrl: string }} options Page data.
+ * @param {{ origin: string, siteName: string, sourceUrl: string, today?: { requests: number | null, bytes: number | null } }} options Page data.
  * @returns {string} Complete HTML document.
  */
-export function buildHomepageHtml({ origin, siteName, sourceUrl }) {
+export function buildHomepageHtml({ origin, siteName, sourceUrl, today }) {
   const safeSiteName = escapeHtml(siteName);
   const safeSourceUrl = escapeHtml(sourceUrl);
   const safeOrigin = escapeHtml(origin);
   const genericExample = `${safeOrigin}/https://github.com/user/repo/archive/main.zip`;
   const prefixExample = `${safeOrigin}/gh/user/repo/archive/main.zip`;
+
+  // Today's overview: data comes from the caller (handle-request passes the
+  // in-window sample through); no KV read happens inside this module.
+  const todayRequests = today && typeof today.requests === 'number' ? today.requests : null;
+  const todayBytes = today && typeof today.bytes === 'number' ? today.bytes : null;
+  const overviewSection = `
+  <h2>今日概览</h2>
+  <ul>
+    <li>当日调用次数：<strong>${todayRequests === null ? '暂无数据' : escapeHtml(todayRequests.toLocaleString('en-US'))}</strong></li>
+    <li>当日流量：<strong>${todayBytes === null ? '暂无数据' : escapeHtml(formatBytes(todayBytes))}</strong></li>
+  </ul>`;
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -163,6 +190,8 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl }) {
     <li>每 IP 默认 120 请求 / 60 秒，超限返回 <code>429</code></li>
   </ul>
 
+  ${overviewSection}
+
   <h2>源码与许可</h2>
   <p>本实例为 <strong>${LICENSE_NAME}</strong> 许可的修改版本，源码可通过以下链接获取：</p>
   <ul>
@@ -184,12 +213,22 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl }) {
  * Creates the landing page response for `GET /`.
  * @param {{ SITE_NAME?: string, SOURCE_URL?: string } | null} config Application config.
  * @param {string} origin Request origin, used for the usage examples.
+ * @param {{ requests?: number | null, bytes?: number | null }} [today] Today's
+ *   overview data, supplied by the request pipeline (no KV reads here).
  * @returns {Response} HTML response.
  */
-export function createHomepageResponse(config, origin) {
+export function createHomepageResponse(config, origin, today = {}) {
   const siteName = (config && config.SITE_NAME) || DEFAULT_SITE_NAME;
   const sourceUrl = (config && config.SOURCE_URL) || DEFAULT_SOURCE_URL;
-  const html = buildHomepageHtml({ origin, siteName, sourceUrl });
+  const html = buildHomepageHtml({
+    origin,
+    siteName,
+    sourceUrl,
+    today: {
+      requests: typeof today.requests === 'number' ? today.requests : null,
+      bytes: typeof today.bytes === 'number' ? today.bytes : null
+    }
+  });
 
   const headers = new Headers({
     'Content-Type': 'text/html; charset=utf-8',

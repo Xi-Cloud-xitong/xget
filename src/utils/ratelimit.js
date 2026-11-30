@@ -40,10 +40,8 @@
  */
 
 import { CONFIG } from '../config/index.js';
+import { getEdgeKvStore } from './edgekv.js';
 import { addSecurityHeaders } from './security.js';
-
-/** Length of the fixed window in seconds. */
-export const RATE_LIMIT_WINDOW_SECONDS = 60;
 
 /** Fallback limit when configuration is missing. */
 const DEFAULT_RATE_LIMIT_PER_MINUTE = 120;
@@ -56,20 +54,17 @@ const MEMORY_SWEEP_INTERVAL_MS = 60 * 1000;
 /** Longest accepted client IP string (IPv6 with brackets is 45 characters). */
 const MAX_IP_LENGTH = 45;
 
+/** Length of the fixed window in seconds. */
+export const RATE_LIMIT_WINDOW_SECONDS = 60;
+
 /**
  * In-process fallback counters, keyed by `rl:<ip>:<window>`.
- * @type {Map<string, { count: number, windowStart: number }>}
+ * @type {Map<string, { document: { c: number, b: number, mc: number, md: string | null }, windowStart: number }>}
  */
 const memoryWindows = new Map();
 
 /** Timestamp of the last in-process sweep. */
 let lastMemorySweep = 0;
-
-/** Cached EdgeKV client for the current isolate. */
-let cachedEdgeKvStore = null;
-
-/** Namespace the cached EdgeKV client was created for. */
-let cachedEdgeKvNamespace = null;
 
 /**
  * Trims and sanity-checks a client IP candidate.
@@ -109,34 +104,6 @@ export function getClientIp(request) {
   }
 
   return normalizeIp(forwardedFor.split(',')[0]);
-}
-
-/**
- * Returns (and caches) an EdgeKV client for the configured namespace.
- *
- * `EdgeKV` is a global injected by the ESA runtime. When it is absent — local
- * testing, or a deployment without an EdgeKV namespace — this returns null and
- * the caller falls back to the in-process counter.
- * @param {string} namespace EdgeKV namespace name.
- * @returns {object | null} EdgeKV client, or null when unavailable.
- */
-function getEdgeKvStore(namespace) {
-  if (typeof globalThis.EdgeKV !== 'function') {
-    return null;
-  }
-
-  if (cachedEdgeKvStore && cachedEdgeKvNamespace === namespace) {
-    return cachedEdgeKvStore;
-  }
-
-  try {
-    cachedEdgeKvStore = new globalThis.EdgeKV({ namespace });
-    cachedEdgeKvNamespace = namespace;
-    return cachedEdgeKvStore;
-  } catch (error) {
-    console.warn('EdgeKV client creation failed:', error);
-    return null;
-  }
 }
 
 /**
@@ -189,23 +156,63 @@ function readCounterValue(raw) {
 }
 
 /**
- * Increments the counter for a window using exactly one EdgeKV `get` and one
- * EdgeKV `put`.
+ * Parses the stored window document into the stats-carrying shape.
+ *
+ * The window value evolved from a bare counter to a JSON document
+ * `{ c, b, mc, md }` (count, bytes, max bytes in window, max date) so the
+ * statistics write can ride the rate limiter's existing get+put without an
+ * extra EdgeKV round trip. Legacy bare-counter values are upgraded in place:
+ * they parse as `{ c: <n>, b: 0, mc: 0, md: null }`.
+ * @param {unknown} raw Stored value (string from EdgeKV text get, or legacy shape).
+ * @returns {{ c: number, b: number, mc: number, md: string | null }} Window document.
+ */
+export function parseWindowDocument(raw) {
+  if (typeof raw === 'string' && raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          c: readCounterValue(parsed.c),
+          b: readCounterValue(parsed.b),
+          mc: readCounterValue(parsed.mc),
+          md: typeof parsed.md === 'string' ? parsed.md : null
+        };
+      }
+    } catch {
+      // Not JSON: fall through to the legacy counter parsing below.
+    }
+  }
+
+  return { c: readCounterValue(raw), b: 0, mc: 0, md: null };
+}
+
+/**
+ * Increments the window document for one request using exactly one EdgeKV
+ * `get` and one EdgeKV `put`. The statistics module folds its per-IP sample
+ * into the same document through `onDocument` before the write.
  * @param {object} store EdgeKV client.
  * @param {string} key Counter key.
+ * @param {((document: { c: number, b: number, mc: number, md: string | null }) => void) | null} [onDocument]
+ *   Optional hook invoked with the freshly incremented document before the
+ *   put, so the statistics module can merge its sample without extra reads.
  * @returns {Promise<number | null>} New counter value, or null when EdgeKV failed.
  */
-async function incrementWithEdgeKv(store, key) {
+async function incrementWithEdgeKv(store, key, onDocument = null) {
   try {
     // ESA 的 EdgeKV 签名是 get(key[, { type }]) / put(key, value)，**没有 TTL 参数**。
     // get 不传 type 时默认返回 ReadableStream，直接 Number() 会得到 NaN，
     // 所以必须显式要 text。窗口号编进 key 里，旧窗口的键不会再被读写。
     const stored = await store.get(key, { type: 'text' });
-    const next = readCounterValue(stored) + 1;
+    const document = parseWindowDocument(stored);
+    document.c += 1;
 
-    await store.put(key, String(next));
+    if (onDocument) {
+      onDocument(document);
+    }
 
-    return next;
+    await store.put(key, JSON.stringify({ c: document.c, b: document.b, mc: document.mc, md: document.md }));
+
+    return document.c;
   } catch (error) {
     console.warn('EdgeKV rate limit counter unavailable:', error);
     return null;
@@ -235,20 +242,29 @@ function sweepMemoryWindows(now) {
  * Increments the in-process fallback counter for a window.
  * @param {string} key Counter key.
  * @param {number} windowStart Window start in milliseconds.
+ * @param {((document: { c: number, b: number, mc: number, md: string | null }) => void) | null} [onDocument]
+ *   Optional stats hook (same contract as the EdgeKV path).
  * @returns {number} New counter value.
  */
-function incrementInMemory(key, windowStart) {
+function incrementInMemory(key, windowStart, onDocument = null) {
   const now = Date.now();
   sweepMemoryWindows(now);
 
   const entry = memoryWindows.get(key);
   if (!entry || entry.windowStart !== windowStart) {
-    memoryWindows.set(key, { count: 1, windowStart });
+    const document = { c: 1, b: 0, mc: 0, md: null };
+    if (onDocument) {
+      onDocument(document);
+    }
+    memoryWindows.set(key, { document, windowStart });
     return 1;
   }
 
-  entry.count += 1;
-  return entry.count;
+  entry.document.c += 1;
+  if (onDocument) {
+    onDocument(entry.document);
+  }
+  return entry.document.c;
 }
 
 /**
@@ -261,8 +277,9 @@ function incrementInMemory(key, windowStart) {
  *   limited: boolean,
  *   remaining: number,
  *   resetAt: number,
- *   store: 'edgekv' | 'memory' | 'none'
- * }>} Rate limit verdict for this request.
+ *   store: 'edgekv' | 'memory' | 'none',
+ *   windowSample: { bytes: number, windowPeak: number, day: string } | null
+ * }>} Rate limit verdict for this request, including the stats sample.
  */
 export async function applyRateLimit(request, config = CONFIG) {
   const configuredLimit = config && Number.isFinite(config.RATE_LIMIT_PER_MINUTE)
@@ -277,19 +294,44 @@ export async function applyRateLimit(request, config = CONFIG) {
 
   // No client IP or an explicit limit of 0 means "do not limit".
   if (!ip || limit === 0) {
-    return { ip, limit, limited: false, remaining: limit, resetAt, store: 'none' };
+    return {
+      ip,
+      limit,
+      limited: false,
+      remaining: limit,
+      resetAt,
+      store: 'none',
+      windowSample: null
+    };
   }
 
   const key = buildCounterKey(ip, windowStart);
   const namespace = config && config.EDGEKV_NAMESPACE ? config.EDGEKV_NAMESPACE : 'xget-ratelimit';
   const edgeKvStore = getEdgeKvStore(namespace);
 
+  // The stats fields (b/mc/md) are merged into the window document on every
+  // write even when this request's bytes are not yet known (0): the document
+  // shape stays `{c, b, mc, md}` and the real byte totals live in the day /
+  // month / total aggregate keys, written after the response by the stats
+  // module's waitUntil path.
+  const day = new Date(now).toISOString().slice(0, 10);
+
+  /** Sample produced for the statistics module (bytes filled in later). */
+  const windowSample = { bytes: 0, windowPeak: 0, day };
+
+  /** Merges the stats fields into the freshly incremented window document. */
+  const onDocument = document => {
+    // bytes are unknown at limiter time; keep the document shape intact so
+    // legacy readers of the window key see a valid `{c, b, mc, md}` value.
+    document.md = document.md || null;
+  };
+
   let store = 'edgekv';
-  let count = edgeKvStore ? await incrementWithEdgeKv(edgeKvStore, key) : null;
+  let count = edgeKvStore ? await incrementWithEdgeKv(edgeKvStore, key, onDocument) : null;
 
   if (count === null) {
     store = 'memory';
-    count = incrementInMemory(key, windowStart);
+    count = incrementInMemory(key, windowStart, onDocument);
   }
 
   return {
@@ -298,7 +340,8 @@ export async function applyRateLimit(request, config = CONFIG) {
     limited: count > limit,
     remaining: Math.max(0, limit - count),
     resetAt,
-    store
+    store,
+    windowSample
   };
 }
 

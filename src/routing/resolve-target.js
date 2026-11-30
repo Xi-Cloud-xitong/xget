@@ -34,7 +34,7 @@ export const ORIGINAL_PROJECT_URL = HOME_PAGE_URL;
  * Default `SOURCE_URL` of this EdgeOne build; deployments should point it at the
  * exact commit that is running.
  */
-export const DEFAULT_SOURCE_URL = 'https://github.com/Xi-Cloud-xitong/xget/tree/<commit>';
+export const DEFAULT_SOURCE_URL = 'https://github.com/Xi-Cloud-xitong/xget/tree/405fa6bf1bdc9fa9f0797b5167fbae4cf52577ab';
 
 /**
  * Default service name shown on the landing page.

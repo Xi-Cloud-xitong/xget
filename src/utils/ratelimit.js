@@ -242,7 +242,7 @@ async function incrementKvCounter({ ctx, ip, key, kv, limit, window }) {
  * }>} Rate limit decision for the request.
  */
 export async function checkRateLimit({ config, ctx, env, request }) {
-  const limit = Number.isFinite(config.RATE_LIMIT_MAX) ? config.RATE_LIMIT_MAX : 120
+  const limit = Number.isFinite(config.RATE_LIMIT_MAX) ? config.RATE_LIMIT_MAX : 40
   const windowSeconds =
     Number.isFinite(config.RATE_LIMIT_WINDOW_SECONDS) && config.RATE_LIMIT_WINDOW_SECONDS > 0
       ? config.RATE_LIMIT_WINDOW_SECONDS

@@ -80,7 +80,6 @@ export function renderLandingPage({ config, origin = '', overview } = {}) {
   const siteName = escapeHtml(site.NAME);
   const baseUrl = escapeHtml(origin || 'https://your-domain.example');
   const genericExample = `${baseUrl}/https://github.com/user/repo/archive/main.zip`;
-  const prefixExample = `${baseUrl}/gh/user/repo/archive/main.zip`;
   const todayRequests =
     overview && typeof overview.requests === 'number'
       ? overview.requests.toLocaleString('en-US')
@@ -155,14 +154,7 @@ footer { margin-top: 2.5rem; color: #57606a; font-size: 0.85rem; }
     <h2 style="margin-top:0">Usage</h2>
     <p>Prefix any download URL with this domain:</p>
     <pre><code>${genericExample}</code></pre>
-    <p>Known platform prefixes are shorter and keep protocol-specific behaviour:</p>
-    <pre><code>${prefixExample}</code></pre>
-    <ul>
-      <li>Generic route: <code>/{scheme}/{host}/{path}</code>, e.g.
-        <code>/https://github.com/user/repo/archive/main.zip</code></li>
-      <li>Platform route: <code>/gh/</code>, <code>/npm/</code>, <code>/hf/</code>,
-        <code>/ip/</code>, <code>/cr/</code>, <code>/v2/</code> and more</li>
-    </ul>
+    <p>即：把原链接直接拼在本域名后面。</p>
   </div>
 
   <h2>Source code</h2>

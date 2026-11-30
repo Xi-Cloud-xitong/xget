@@ -129,10 +129,10 @@ export function createHomepage(env = {}, url, today = null) {
   <h2>Source code</h2>
   <ul>
     <li>This instance (modified build):
-      <a href="/source" rel="noopener noreferrer">此实例（修改版）源码</a> <code>${escapeHtml(sourceUrl)}</code>${sourceHint}
+      <a href="/source" rel="noopener noreferrer">此实例（修改版）源码</a>${sourceHint}
     </li>
     <li>Original project:
-      <a href="/upstream" rel="noopener noreferrer">原始项目（Xget by Xi Xu）</a> <code>${escapeHtml(ORIGINAL_PROJECT_URL)}</code>
+      <a href="/upstream" rel="noopener noreferrer">原始项目（Xget by Xi Xu）</a>
     </li>
   </ul>
 

@@ -120,10 +120,7 @@ export function createHomepage(env = {}, url, today = null) {
   <h2>Usage</h2>
   <p>Prepend this domain to the upstream URL:</p>
   <pre><code>${escapeHtml(usageExample)}</code></pre>
-  <p>Known platform prefixes such as <code>/gh/</code>, <code>/npm/</code> and
-  <code>/hf/</code> are accelerated with platform-specific rules; any other
-  absolute URL can be proxied through the generic
-  <code>/{scheme}/{host}/{path}</code> form.</p>
+  <p>即：把原链接直接拼在本域名后面（<code>/{scheme}/{host}/{path}</code>）。</p></p>
   ${renderTodayOverview(today)}
 
   <h2>Source code</h2>

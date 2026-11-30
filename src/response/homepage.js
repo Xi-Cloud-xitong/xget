@@ -171,9 +171,9 @@ footer { margin-top: 2.5rem; color: #57606a; font-size: 0.85rem; }
   <div class="card">
     <ul>
       <li>This instance (modified build):
-        <a href="${sourceUrl}" rel="noopener noreferrer nofollow">${sourceUrl}</a></li>
+        <a href="/source" rel="noopener noreferrer nofollow">此实例（修改版）源码</a> <code>${sourceUrl}</code></li>
       <li>Original project:
-        <a href="${upstreamUrl}" rel="noopener noreferrer nofollow">${upstreamUrl}</a></li>
+        <a href="/upstream" rel="noopener noreferrer nofollow">原始项目（Xget by Xi Xu）</a> <code>${upstreamUrl}</code></li>
     </ul>
   </div>
 

@@ -44,6 +44,22 @@ export async function handleRequest(request, env, ctx) {
   let rateLimitState = null;
   let isLandingPage = false;
   // /stats 不计入统计、不消耗限流额度（否则看一眼统计就把额度烧了），最前面短路。
+  // 落地页链接的隐式 302：不把 GitHub URL 直接写进页面 HTML。
+  // /source → 本实例源码（AGPL 对应源码），/upstream → 原项目。
+  const landingPath = new URL(request.url).pathname;
+  if (landingPath === '/source' || landingPath === '/upstream') {
+    const { SOURCE_URL, SITE_URL } = env;
+    const target =
+      landingPath === '/source'
+        ? String(SOURCE_URL || 'https://github.com/Xi-Cloud-xitong/xget')
+        : 'https://github.com/xixu-me/Xget';
+    // 带 base 的相对跳转（防止 target 被配置成相对路径时 302 到本站造成环）
+    const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';
+    const headers = new Headers({ Location: location });
+    addSecurityHeaders(headers);
+    return new Response(null, { status: 302, headers });
+  }
+
   if (new URL(request.url).pathname === '/stats') {
     return handleStatsRequest(env, request);
   }

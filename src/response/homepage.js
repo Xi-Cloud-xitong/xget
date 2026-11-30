@@ -40,7 +40,7 @@ export const SOURCE_REPOSITORY_URL = 'https://github.com/Xi-Cloud-xitong/xget';
  * TODO(maintainer): point this at the deployed commit (or set the `SOURCE_URL`
  * environment variable) so the AGPL-3.0 "corresponding source" link is exact.
  */
-export const DEFAULT_SOURCE_COMMIT = 'esa';
+export const DEFAULT_SOURCE_COMMIT = 'd380fe3675f7f2103e50cebe987e0bd3f1054640';
 
 /** Default source URL advertised on the page. */
 export const DEFAULT_SOURCE_URL = `${SOURCE_REPOSITORY_URL}/tree/${DEFAULT_SOURCE_COMMIT}`;

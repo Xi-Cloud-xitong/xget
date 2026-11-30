@@ -108,7 +108,7 @@ function parseString(value, fallback) {
  * @property {'strict' | 'html'} FORCE_DOWNLOAD - Forced-download mode (default: 'strict')
  * @property {string} SITE_NAME - Landing page service name (default: 'Xget')
  * @property {string} SOURCE_URL - Corresponding-source link advertised on the landing page
- * @property {number} RATE_LIMIT_PER_MINUTE - Per-IP request budget per 60s window (default: 120, 0 disables)
+ * @property {number} RATE_LIMIT_PER_MINUTE - Per-IP request budget per 60s window (default: 40, 0 disables)
  * @property {string} EDGEKV_NAMESPACE - EdgeKV namespace holding the rate limit counters
  * @property {SecurityConfig} SECURITY - Security-related configurations
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
@@ -152,7 +152,7 @@ function parseString(value, fallback) {
  * - `FORCE_DOWNLOAD` - `strict` (default, everything is an attachment) or `html` (only HTML)
  * - `SITE_NAME` - Landing page service name (default: 'Xget')
  * - `SOURCE_URL` - Corresponding-source link shown on the landing page
- * - `RATE_LIMIT_PER_MINUTE` - Per-IP requests per 60s window (default: 120, 0 disables)
+ * - `RATE_LIMIT_PER_MINUTE` - Per-IP requests per 60s window (default: 40, 0 disables)
  * - `EDGEKV_NAMESPACE` - EdgeKV namespace for rate limit counters (default: 'xget-ratelimit')
  * - `ALLOWED_METHODS` - Comma-separated HTTP methods (default: 'GET,HEAD')
  * - `ALLOWED_ORIGINS` - Comma-separated CORS origins (default: '*')
@@ -222,7 +222,7 @@ export function createConfig(env = {}) {
     SITE_NAME: parseString(env.SITE_NAME, DEFAULT_SITE_NAME),
     SOURCE_URL: parseString(env.SOURCE_URL, DEFAULT_SOURCE_URL),
     // 0 disables per-IP limiting entirely.
-    RATE_LIMIT_PER_MINUTE: parseIntegerAtLeast(env.RATE_LIMIT_PER_MINUTE, 120, 0),
+    RATE_LIMIT_PER_MINUTE: parseIntegerAtLeast(env.RATE_LIMIT_PER_MINUTE, 40, 0),
     EDGEKV_NAMESPACE: parseString(env.EDGEKV_NAMESPACE, 'xget-ratelimit'),
     SECURITY: {
       ALLOWED_METHODS: allowedMethods.length ? allowedMethods : ['GET', 'HEAD'],

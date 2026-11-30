@@ -183,7 +183,7 @@ export function buildHomepageHtml({ origin, siteName, sourceUrl, today }) {
   <ul>
     <li><code>/{scheme}/{host}/{path}</code> —— 例如 <code>/https://github.com/user/repo/archive/main.zip</code></li>
     <li>响应一律以附件形式下载（HTML 会被改写为二进制流，避免把登录页当成文件保存）</li>
-    <li>每 IP 默认 120 请求 / 60 秒，超限返回 <code>429</code></li>
+    <li>每 IP 默认 40 请求 / 60 秒，超限返回 <code>429</code></li>
   </ul>
 
   ${overviewSection}

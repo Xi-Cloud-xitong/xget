@@ -44,7 +44,7 @@ import { getEdgeKvStore } from './edgekv.js';
 import { addSecurityHeaders } from './security.js';
 
 /** Fallback limit when configuration is missing. */
-const DEFAULT_RATE_LIMIT_PER_MINUTE = 120;
+const DEFAULT_RATE_LIMIT_PER_MINUTE = 40;
 
 /** How often expired in-process windows are swept. */
 const MEMORY_SWEEP_INTERVAL_MS = 60 * 1000;

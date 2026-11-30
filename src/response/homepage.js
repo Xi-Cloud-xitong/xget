@@ -78,8 +78,6 @@ function escapeHtml(value) {
 export function renderLandingPage({ config, origin = '', overview } = {}) {
   const site = config && config.SITE ? config.SITE : CONFIG.SITE;
   const siteName = escapeHtml(site.NAME);
-  const sourceUrl = escapeHtml(site.SOURCE_URL);
-  const upstreamUrl = escapeHtml(UPSTREAM_PROJECT_URL);
   const baseUrl = escapeHtml(origin || 'https://your-domain.example');
   const genericExample = `${baseUrl}/https://github.com/user/repo/archive/main.zip`;
   const prefixExample = `${baseUrl}/gh/user/repo/archive/main.zip`;
@@ -171,9 +169,9 @@ footer { margin-top: 2.5rem; color: #57606a; font-size: 0.85rem; }
   <div class="card">
     <ul>
       <li>This instance (modified build):
-        <a href="/source" rel="noopener noreferrer nofollow">此实例（修改版）源码</a> <code>${sourceUrl}</code></li>
+        <a href="/source" rel="noopener noreferrer nofollow">此实例（修改版）源码</a></li>
       <li>Original project:
-        <a href="/upstream" rel="noopener noreferrer nofollow">原始项目（Xget by Xi Xu）</a> <code>${upstreamUrl}</code></li>
+        <a href="/upstream" rel="noopener noreferrer nofollow">原始项目（Xget by Xi Xu）</a></li>
     </ul>
   </div>
 

@@ -52,7 +52,7 @@ const NATIVE_BINDING_NAME = 'RATE_LIMIT'
 const KV_BINDING_NAME = 'RATE_LIMIT_KV'
 
 /** 默认窗口内允许的请求数。 */
-const DEFAULT_LIMIT = 120
+const DEFAULT_LIMIT = 40
 
 /** 默认窗口长度（秒）。 */
 const DEFAULT_WINDOW_SECONDS = 60

@@ -49,10 +49,10 @@ head_sampling_rate = 1
 [[ratelimits]]
 name = "RATE_LIMIT"
 namespace_id = "1001"
-simple = { limit = 120, period = 60 }
+simple = { limit = 40, period = 60 }
 # 等价写法（官方文档形式）：
 #   [ratelimits.simple]
-#   limit = 120
+#   limit = 40
 #   period = 60
 
 # 可选的 KV 兜底（不绑定也能跑）：

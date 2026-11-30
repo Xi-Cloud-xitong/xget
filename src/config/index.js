@@ -108,7 +108,7 @@ function parseString(value, fallback) {
  * @property {number} CACHE_DURATION - Fallback cache duration in seconds for mutable successful responses (default: 300)
  * @property {SecurityConfig} SECURITY - Security-related configurations
  * @property {'strict' | 'html'} FORCE_DOWNLOAD - 强制下载模式：strict 全部 attachment，html 仅 HTML 强制
- * @property {{ MAX_REQUESTS: number, WINDOW_SECONDS: number }} RATE_LIMIT - IP 限流配置（默认 120 请求 / 60 秒）；原生 binding 模式下真正的阈值由 wrangler.toml 的 [[ratelimits]] 决定，这里的值只用于响应头与降级路径
+ * @property {{ MAX_REQUESTS: number, WINDOW_SECONDS: number }} RATE_LIMIT - IP 限流配置（默认 40 请求 / 60 秒）；原生 binding 模式下真正的阈值由 wrangler.toml 的 [[ratelimits]] 决定，这里的值只用于响应头与降级路径
  * @property {{ NAME: string, SOURCE_URL: string }} SITE - 落地页信息（服务名与本实例源码地址）
  * @property {{ [key: string]: string }} PLATFORMS - Platform-specific base URL mappings
  * @example
@@ -152,7 +152,7 @@ function parseString(value, fallback) {
  * - `ALLOWED_ORIGINS` - Comma-separated CORS origins (default: '*')
  * - `MAX_PATH_LENGTH` - Override max path length (default: 2048)
  * - `FORCE_DOWNLOAD` - Force-download mode: `strict` (default, all responses) or `html` (HTML only)
- * - `RATE_LIMIT_MAX_REQUESTS` - Requests allowed per IP per window (default: 120)
+ * - `RATE_LIMIT_MAX_REQUESTS` - Requests allowed per IP per window (default: 40)
  * - `RATE_LIMIT_WINDOW_SECONDS` - Fixed rate-limit window in seconds (default: 60)
  * - `SITE_NAME` - Service name shown on the landing page (default: `Xget`)
  * - `SOURCE_URL` - This instance's source URL shown on the landing page
@@ -222,7 +222,7 @@ export function createConfig(env = {}) {
     },
     FORCE_DOWNLOAD: resolveForceDownloadMode(env.FORCE_DOWNLOAD),
     RATE_LIMIT: {
-      MAX_REQUESTS: parsePositiveInteger(env.RATE_LIMIT_MAX_REQUESTS, 120),
+      MAX_REQUESTS: parsePositiveInteger(env.RATE_LIMIT_MAX_REQUESTS, 40),
       WINDOW_SECONDS: parsePositiveInteger(env.RATE_LIMIT_WINDOW_SECONDS, 60)
     },
     SITE: {

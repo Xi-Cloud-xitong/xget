@@ -301,9 +301,12 @@ export async function handleRequest(request, env, ctx = null) {
     // 落地页链接的隐式 302：不把 GitHub URL 直接写进页面 HTML。
     // /source → 本实例源码（AGPL 对应源码），/upstream → 原项目。
     if (url.pathname === '/source' || url.pathname === '/upstream') {
+      // 注意：不能直接 String(env.SOURCE_URL) —— 未配置时它变成 "undefined" 字符串
+      // （真值），后续 /^https:/ 校验落到仓库根兜底，AGPL 链接就不指向具体 commit 了。
+      // 走 config 的解析结果（含 DEFAULT_SOURCE_URL 兜底）。
       const target =
         url.pathname === '/source'
-          ? String(env && env.SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
+          ? (config && config.SOURCE_URL) || 'https://github.com/Xi-Cloud-xitong/xget'
           : 'https://github.com/xixu-me/Xget';
       const location = /^https:\/\//.test(target) ? target : 'https://github.com/Xi-Cloud-xitong/xget';
       const headers = new Headers({ Location: location });
